@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/logstream-core",
+    "crates/logstream-engine",
+    "crates/logstream-ui",
+    "crates/logstream-app",
+]
+
+[workspace.package]
+version = "0.2.1"
+edition = "2021"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+logstream-core = { path = "crates/logstream-core" }
+logstream-engine = { path = "crates/logstream-engine" }
+logstream-ui = { path = "crates/logstream-ui" }
+
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "x11", "wayland"] }
+
+arc-swap = "1.7"
+crossbeam-channel = "0.5"
+regex = "1.11"
+lru = "0.12"
+zip = { version = "2.2", default-features = false, features = ["zstd", "deflate"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+anyhow = "1.0"
+proptest = "1.5"
+tempfile = "3.14"
+
+[profile.dev]
+debug = false

@@ -1,0 +1,18 @@
+[package]
+name = "logstream-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+logstream-core = { workspace = true }
+logstream-engine = { workspace = true }
+gpui = { workspace = true }
+arc-swap = { workspace = true }
+lru = { workspace = true }
+regex = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+tempfile = { workspace = true }

@@ -1,0 +1,19 @@
+[package]
+name = "logstream-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Strictly NO gpui dependency: engine can run standalone high-throughput benchmarks & tests.
+[dependencies]
+logstream-core = { workspace = true }
+arc-swap = { workspace = true }
+crossbeam-channel = { workspace = true }
+regex = { workspace = true }
+zip = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

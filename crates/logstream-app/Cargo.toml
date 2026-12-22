@@ -1,0 +1,16 @@
+[package]
+name = "logstream-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "logstream"
+path = "src/main.rs"
+
+[dependencies]
+logstream-core = { workspace = true }
+logstream-engine = { workspace = true }
+logstream-ui = { workspace = true }
+gpui = { workspace = true }
+gpui_platform = { workspace = true }

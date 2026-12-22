@@ -1,0 +1,12 @@
+[package]
+name = "logstream-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Strictly pure domain layer: NO gpui, NO std::fs, NO std::net, NO threads, NO system clocks.
+[dependencies]
+serde = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
