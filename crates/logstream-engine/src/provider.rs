@@ -2,9 +2,13 @@ use anyhow::{bail, Context, Result};
 use logstream_core::{DeviceId, DeviceInfo, DeviceTransport};
 use std::io::{self, Read};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(feature = "mock-device")]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+#[cfg(feature = "mock-device")]
 use std::thread;
+#[cfg(feature = "mock-device")]
 use std::time::{Duration, Instant};
 
 pub type CancelFn = Box<dyn FnOnce() + Send>;
@@ -46,6 +50,7 @@ pub trait DeviceProvider: Send + Sync {
         -> Result<OpenedStream>;
 }
 
+#[cfg(feature = "mock-device")]
 /// Shared runtime controls for the built-in high-frequency mock generator.
 #[derive(Debug)]
 pub struct MockControls {
@@ -54,12 +59,14 @@ pub struct MockControls {
     burst_remaining: AtomicU64,
 }
 
+#[cfg(feature = "mock-device")]
 impl Default for MockControls {
     fn default() -> Self {
         Self::new(5_000)
     }
 }
 
+#[cfg(feature = "mock-device")]
 impl MockControls {
     pub fn new(initial_rate: u64) -> Self {
         Self {
@@ -91,11 +98,13 @@ impl MockControls {
     }
 }
 
+#[cfg(feature = "mock-device")]
 /// Built-in high-frequency synthetic log generator (100 / 5k / 20k / 50k lines/s + Burst).
 pub struct MockHighFreqProvider {
     pub controls: Arc<MockControls>,
 }
 
+#[cfg(feature = "mock-device")]
 impl MockHighFreqProvider {
     pub const DEVICE_ID: &'static str = "mock://high-freq-sim";
 
@@ -104,6 +113,7 @@ impl MockHighFreqProvider {
     }
 }
 
+#[cfg(feature = "mock-device")]
 impl DeviceProvider for MockHighFreqProvider {
     fn poll_devices(&self) -> Vec<DeviceInfo> {
         vec![DeviceInfo {
@@ -130,6 +140,7 @@ impl DeviceProvider for MockHighFreqProvider {
     }
 }
 
+#[cfg(feature = "mock-device")]
 struct MockLogReader {
     controls: Arc<MockControls>,
     stop_flag: Arc<AtomicBool>,
@@ -140,6 +151,7 @@ struct MockLogReader {
     credit: f64,
 }
 
+#[cfg(feature = "mock-device")]
 impl MockLogReader {
     fn new(controls: Arc<MockControls>, stop_flag: Arc<AtomicBool>) -> Self {
         Self {
@@ -209,6 +221,7 @@ impl MockLogReader {
     }
 }
 
+#[cfg(feature = "mock-device")]
 impl Read for MockLogReader {
     fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
         if self.stop_flag.load(Ordering::Relaxed) {

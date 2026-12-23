@@ -9,9 +9,8 @@ pub use filter::{
     compute_density_buckets, search_snapshot, CompiledRuleSet, FilterEngine, FilterIndex,
     VisibleLineSource,
 };
-pub use provider::{
-    CommandStreamProvider, CompositeDeviceProvider, DeviceProvider, MockControls,
-    MockHighFreqProvider,
-};
+pub use provider::{CommandStreamProvider, CompositeDeviceProvider, DeviceProvider, OpenedStream};
+#[cfg(feature = "mock-device")]
+pub use provider::{MockControls, MockHighFreqProvider};
 pub use ring::{ChunkedRingBuffer, LineMeta, LogChunk, RingSnapshot};
 pub use runtime::{EngineEvent, EngineRuntime, SharedRuntime};

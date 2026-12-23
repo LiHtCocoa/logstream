@@ -2,15 +2,21 @@
 
 ## Launching
 
-```bash
+`@bash
 cargo run --release -p logstream-app
-```
+`@
 
-On first launch LogStream automatically selects the **Mock High-Freq Generator** so the rainbow highlighting and live scrolling can be evaluated without external hardware.
+The default build provides real log sources. On first launch, click an online source in the sidebar (for example the local process stream preset) and LogStream starts capturing from it.
+
+To include the synthetic high-frequency mock source and auto-select it on startup:
+
+`@bash
+cargo run --release -p logstream-app --features mock-device
+`@
 
 ## Main Window
 
-- **Sidebar**: switch between Live Stream and Archive Library, choose an online device, control the mock generator, start full recording, save a preview slice, and configure an external editor.
+- **Sidebar**: switch between Live Stream and Archive Library, choose an online device, control capture/recording, save a preview slice, and configure an external editor.
 - **Toolbar**: add custom regex highlight rules, toggle filter mode (Colorize Only / Matched Only), clear the buffer, search logs, and inspect live throughput / buffer usage.
 - **Log viewport**: virtualized list with line numbers, rainbow highlights, glow decay on arrival and an error/warn/match density minimap on the right.
 - **Detail drawer**: click any line to inspect its full text, `LineId`, arrival time and matched rules.
@@ -28,7 +34,7 @@ Search accepts a regular expression and falls back to case-insensitive literal m
 
 ## Log Sources
 
-- **Mock High-Freq Generator** — synthetic structured logs with ERROR/WARN/INFO levels, request IDs, latency, status codes and periodic multi-line JSON detail payloads. Rates: 100, 5,000, 20,000, 50,000 lines/s, pause/resume and +2k burst.
+- **Mock High-Freq Generator** *(requires `--features mock-device`)* — synthetic structured logs with ERROR/WARN/INFO levels, request IDs, latency, status codes and periodic multi-line JSON detail payloads. Rates: 100, 5,000, 20,000, 50,000 lines/s, pause/resume and +2k burst. Enabled only when the optional feature is compiled in.
 - **Local Process Stream** — `sh` preset on Unix, `cmd` preset on Windows. Each line from stdout is ingested.
 - **ADB** — discovered Android devices appear as `adb://<serial>` and run `adb -s <serial> logcat -v threadtime`.
 - **HarmonyOS HDC** — discovered targets appear as `hdc://<target>` and run `hdc -t <target> hilog`.
@@ -51,6 +57,8 @@ Higher-priority rules clip lower-priority spans while preserving outer fragments
 ### Full recording
 
 Click **Start Full Recording** to stream all incoming lines into a `.lsarc` file. The recorder uses a bounded channel; if disk I/O falls behind, dropped batches are counted and shown in metrics instead of blocking the preview. Stopping finalizes the archive atomically.
+
+Closing the app window, quitting the app, or receiving `SIGINT`/`SIGTERM` on Unix triggers deterministic shutdown: active capture stops, an active recording is finalized, tracked background I/O tasks are joined, and temporary caches are cleaned.
 
 ### Preview slice
 

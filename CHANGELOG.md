@@ -2,6 +2,22 @@
 
 All notable changes to LogStream are documented here. Format follows Keep a Changelog and versions use Semantic Versioning.
 
+## [Unreleased]
+
+## [0.2.2] - 2026-12-23
+
+### Added
+
+- Deterministic, idempotent `EngineRuntime::shutdown()`: stops and joins capture threads, joins tracked background I/O tasks (recording finalizers, archive operations, filter rebuilds), finalizes active recordings atomically and cleans the external-editor temp cache.
+- Graceful app shutdown on window close, GPUI app quit and Unix `SIGINT`/`SIGTERM` signals.
+- Optional `mock-device` Cargo feature (off by default) for the engine, UI and app; the synthetic generator and its 50k lines/s soak/leak tests are enabled with `--features mock-device` or `--all-features`.
+- Test verifying shutdown finalizes an active recording with no leftover `.lsarc.tmp` files.
+
+### Changed
+
+- Default desktop build ships real log sources only and does not auto-select the mock generator.
+- CI runs Clippy and tests with `--all-features` in addition to the default workspace checks.
+
 ## [0.2.1] - 2026-12-23
 
 ### Fixed
@@ -25,5 +41,6 @@ All notable changes to LogStream are documented here. Format follows Keep a Chan
 - Streaming Zip+Zstd `.lsarc` recording, preview slices, archive library/viewer and external editor integration.
 - CI-ready workspace with core, engine, UI and app crates.
 
+[0.2.2]: https://github.com/LiHtCocoa/logstream/releases/tag/v0.2.2
 [0.2.1]: https://github.com/LiHtCocoa/logstream/releases/tag/v0.2.1
 [0.2.0]: https://github.com/LiHtCocoa/logstream/releases/tag/v0.2.0

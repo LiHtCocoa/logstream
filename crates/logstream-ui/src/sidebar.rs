@@ -3,6 +3,7 @@ use crate::format::{format_bytes, format_count, format_duration_ms};
 use crate::theme;
 use gpui::{div, prelude::*, px, Context, FontWeight, IntoElement};
 use logstream_core::{Action, ActiveView, CaptureMode, CaptureSession};
+#[cfg(feature = "mock-device")]
 use logstream_engine::MockHighFreqProvider;
 
 /// Renders the collapsible left sidebar: navigation, online devices (Mock/Process/ADB/HDC/Serial),
@@ -13,12 +14,6 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
     let archive_count = state.archives.len();
     let active_device_id = state.capture.active_device_id().cloned();
     let is_recording = state.capture.is_recording();
-    let is_mock_active = active_device_id
-        .as_ref()
-        .map(|d| d.0 == MockHighFreqProvider::DEVICE_ID)
-        .unwrap_or(false);
-    let mock_rate = view.runtime().mock_controls.rate();
-    let mock_paused = view.runtime().mock_controls.is_paused();
     let current_editor = state
         .config
         .external_editor_command
@@ -250,108 +245,7 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                         )
                 })),
         )
-        // Mock generator controls
-        .when(is_mock_active, |el| {
-            el.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1p5()
-                    .p_2()
-                    .rounded_md()
-                    .bg(theme::bg_surface())
-                    .border_1()
-                    .border_color(theme::border_subtle())
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text_secondary())
-                            .child("模拟源速率控制"),
-                    )
-                    .child(div().flex().flex_wrap().gap_1().children(
-                        [100u64, 5_000, 20_000, 50_000].into_iter().map(|rate| {
-                            let label = if rate >= 1000 {
-                                format!("{}k/s", rate / 1000)
-                            } else {
-                                format!("{rate}/s")
-                            };
-                            let selected = mock_rate == rate && !mock_paused;
-                            div()
-                                .id(("mock-rate", rate as usize))
-                                .px_1p5()
-                                .py_0p5()
-                                .rounded_sm()
-                                .cursor_pointer()
-                                .text_size(px(11.0))
-                                .bg(if selected {
-                                    theme::accent_blue()
-                                } else {
-                                    theme::bg_elevated()
-                                })
-                                .text_color(theme::text_primary())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.runtime().mock_controls.set_paused(false);
-                                    this.runtime().mock_controls.set_rate(rate);
-                                    cx.notify();
-                                }))
-                                .child(label)
-                        }),
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .id("mock-pause-toggle")
-                                    .flex_1()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .cursor_pointer()
-                                    .text_center()
-                                    .text_xs()
-                                    .bg(if mock_paused {
-                                        theme::accent_amber()
-                                    } else {
-                                        theme::bg_elevated()
-                                    })
-                                    .text_color(if mock_paused {
-                                        theme::bg_app()
-                                    } else {
-                                        theme::text_primary()
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        let next = !this.runtime().mock_controls.is_paused();
-                                        this.runtime().mock_controls.set_paused(next);
-                                        cx.notify();
-                                    }))
-                                    .child(if mock_paused {
-                                        "继续注入"
-                                    } else {
-                                        "暂停注入"
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .id("mock-burst")
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .cursor_pointer()
-                                    .text_xs()
-                                    .bg(theme::bg_elevated())
-                                    .text_color(theme::accent_purple())
-                                    .hover(|s| s.bg(theme::border_strong()))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.runtime().mock_controls.trigger_burst(2_000);
-                                        cx.notify();
-                                    }))
-                                    .child("+2k 突发"),
-                            ),
-                    ),
-            )
-        })
+        .children(render_mock_controls(view, cx))
         // Recording & Preview Slice panel
         .child(
             div()
@@ -497,4 +391,130 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                     ),
                 ),
         )
+}
+
+#[cfg(feature = "mock-device")]
+fn render_mock_controls(
+    view: &LogStreamView,
+    cx: &mut Context<LogStreamView>,
+) -> Option<impl IntoElement> {
+    let is_mock_active = view
+        .state()
+        .capture
+        .active_device_id()
+        .map(|d| d.0 == MockHighFreqProvider::DEVICE_ID)
+        .unwrap_or(false);
+    if !is_mock_active {
+        return None;
+    }
+    let mock_rate = view.runtime().mock_controls.rate();
+    let mock_paused = view.runtime().mock_controls.is_paused();
+
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .p_2()
+            .rounded_md()
+            .bg(theme::bg_surface())
+            .border_1()
+            .border_color(theme::border_subtle())
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::text_secondary())
+                    .child("模拟源速率控制"),
+            )
+            .child(div().flex().flex_wrap().gap_1().children(
+                [100u64, 5_000, 20_000, 50_000].into_iter().map(|rate| {
+                    let label = if rate >= 1000 {
+                        format!("{}k/s", rate / 1000)
+                    } else {
+                        format!("{rate}/s")
+                    };
+                    let selected = mock_rate == rate && !mock_paused;
+                    div()
+                        .id(("mock-rate", rate as usize))
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .text_size(px(11.0))
+                        .bg(if selected {
+                            theme::accent_blue()
+                        } else {
+                            theme::bg_elevated()
+                        })
+                        .text_color(theme::text_primary())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.runtime().mock_controls.set_paused(false);
+                            this.runtime().mock_controls.set_rate(rate);
+                            cx.notify();
+                        }))
+                        .child(label)
+                }),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id("mock-pause-toggle")
+                            .flex_1()
+                            .py_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_center()
+                            .text_xs()
+                            .bg(if mock_paused {
+                                theme::accent_amber()
+                            } else {
+                                theme::bg_elevated()
+                            })
+                            .text_color(if mock_paused {
+                                theme::bg_app()
+                            } else {
+                                theme::text_primary()
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let next = !this.runtime().mock_controls.is_paused();
+                                this.runtime().mock_controls.set_paused(next);
+                                cx.notify();
+                            }))
+                            .child(if mock_paused {
+                                "继续注入"
+                            } else {
+                                "暂停注入"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("mock-burst")
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_xs()
+                            .bg(theme::bg_elevated())
+                            .text_color(theme::accent_purple())
+                            .hover(|s| s.bg(theme::border_strong()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.runtime().mock_controls.trigger_burst(2_000);
+                                cx.notify();
+                            }))
+                            .child("+2k 突发"),
+                    ),
+            ),
+    )
+}
+
+#[cfg(not(feature = "mock-device"))]
+fn render_mock_controls(
+    _view: &LogStreamView,
+    _cx: &mut Context<LogStreamView>,
+) -> Option<gpui::Div> {
+    None
 }

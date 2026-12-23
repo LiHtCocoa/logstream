@@ -4,7 +4,7 @@ use logstream_core::{
     color_for_rule_match, resolve_highlight_spans, DensityBucket, HighlightRule, LineId,
     RainbowColorMode, RawSpan, ResolvedSpan,
 };
-use regex::{Regex, RegexSet};
+use regex::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 use std::sync::Arc;
 
 /// Precompiled regex rule set for single-pass DFA matching + span extraction.
@@ -28,7 +28,10 @@ impl CompiledRuleSet {
             if !rule.enabled || rule.pattern.trim().is_empty() {
                 continue;
             }
-            match Regex::new(&rule.pattern) {
+            match RegexBuilder::new(&rule.pattern)
+                .size_limit(4 * 1024 * 1024)
+                .build()
+            {
                 Ok(re) => {
                     patterns.push(rule.pattern.clone());
                     regexes.push(re);
@@ -40,7 +43,10 @@ impl CompiledRuleSet {
             }
         }
 
-        let regex_set = RegexSet::new(&patterns).unwrap_or_else(|_| RegexSet::empty());
+        let regex_set = RegexSetBuilder::new(&patterns)
+            .size_limit(8 * 1024 * 1024)
+            .build()
+            .unwrap_or_else(|_| RegexSet::empty());
 
         Self {
             revision,
@@ -293,7 +299,10 @@ pub fn search_snapshot(snapshot: &RingSnapshot, query: &str) -> Vec<LineId> {
     if trimmed.is_empty() || snapshot.is_empty() {
         return Vec::new();
     }
-    if let Ok(re) = Regex::new(trimmed) {
+    if let Ok(re) = RegexBuilder::new(trimmed)
+        .size_limit(4 * 1024 * 1024)
+        .build()
+    {
         snapshot
             .iter_valid_lines()
             .filter_map(|(id, text, _)| if re.is_match(text) { Some(id) } else { None })

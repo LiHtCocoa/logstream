@@ -1,9 +1,8 @@
 use crate::archive::{ArchiveStore, RecordingWriter};
 use crate::filter::{FilterEngine, FilterIndex};
-use crate::provider::{
-    CancelSlot, CommandStreamProvider, CompositeDeviceProvider, DeviceProvider, MockControls,
-    MockHighFreqProvider,
-};
+use crate::provider::{CancelSlot, CommandStreamProvider, CompositeDeviceProvider, DeviceProvider};
+#[cfg(feature = "mock-device")]
+use crate::provider::{MockControls, MockHighFreqProvider};
 use crate::ring::{ChunkedRingBuffer, RingSnapshot};
 use arc_swap::ArcSwap;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
@@ -65,21 +64,25 @@ struct ActiveCapture {
 }
 
 /// Imperative runtime shell coordinating capture threads, ring buffer, Tee recording,
-/// incremental background filter index, archive store, and config persistence.
+/// incremental background filter index, archive store, config persistence, and graceful shutdown.
 pub struct EngineRuntime {
     pub config_path: PathBuf,
     pub archive_store: ArchiveStore,
+    #[cfg(feature = "mock-device")]
     pub mock_controls: Arc<MockControls>,
     provider: Arc<dyn DeviceProvider>,
     ring: Arc<Mutex<ChunkedRingBuffer>>,
     snapshot_handle: Arc<ArcSwap<RingSnapshot>>,
     ring_dirty: AtomicBool,
     pending_ring_delta: AtomicU64,
+    force_flush_capture: AtomicBool,
     filter_engine: Arc<Mutex<FilterEngine>>,
     filter_handle: Arc<ArcSwap<FilterIndex>>,
     filter_mode: Arc<Mutex<FilterMode>>,
     active_capture: Mutex<Option<ActiveCapture>>,
     active_recorder: Arc<Mutex<Option<ActiveRecorder>>>,
+    bg_tasks: Mutex<Vec<JoinHandle<()>>>,
+    shutting_down: AtomicBool,
     dropped_recording_batches: Arc<AtomicU64>,
     event_tx: Sender<EngineEvent>,
     event_rx: Receiver<EngineEvent>,
@@ -96,15 +99,21 @@ impl EngineRuntime {
         let config_path = data_dir.join("config.json");
         let _ = fs::create_dir_all(&archives_dir);
 
-        let mock_controls = Arc::new(MockControls::new(5_000));
-        let mock_provider: Arc<dyn DeviceProvider> =
-            Arc::new(MockHighFreqProvider::new(Arc::clone(&mock_controls)));
-        let cmd_provider: Arc<dyn DeviceProvider> =
-            Arc::new(CommandStreamProvider::with_default_presets());
-        let provider: Arc<dyn DeviceProvider> = Arc::new(CompositeDeviceProvider::new(vec![
-            mock_provider,
-            cmd_provider,
-        ]));
+        #[cfg(feature = "mock-device")]
+        let (mock_controls, providers): (Arc<MockControls>, Vec<Arc<dyn DeviceProvider>>) = {
+            let controls = Arc::new(MockControls::new(5_000));
+            (
+                Arc::clone(&controls),
+                vec![
+                    Arc::new(MockHighFreqProvider::new(controls)),
+                    Arc::new(CommandStreamProvider::with_default_presets()),
+                ],
+            )
+        };
+        #[cfg(not(feature = "mock-device"))]
+        let providers: Vec<Arc<dyn DeviceProvider>> =
+            vec![Arc::new(CommandStreamProvider::with_default_presets())];
+        let provider: Arc<dyn DeviceProvider> = Arc::new(CompositeDeviceProvider::new(providers));
 
         let ring = ChunkedRingBuffer::new(config.max_preview_lines);
         let snapshot_handle = ring.snapshot_handle();
@@ -122,17 +131,21 @@ impl EngineRuntime {
         Arc::new(Self {
             config_path,
             archive_store,
+            #[cfg(feature = "mock-device")]
             mock_controls,
             provider,
             ring: Arc::new(Mutex::new(ring)),
             snapshot_handle,
             ring_dirty: AtomicBool::new(false),
             pending_ring_delta: AtomicU64::new(0),
+            force_flush_capture: AtomicBool::new(false),
             filter_engine: Arc::new(Mutex::new(filter_engine)),
             filter_handle,
             filter_mode: Arc::new(Mutex::new(FilterMode::ColorizeOnly)),
             active_capture: Mutex::new(None),
             active_recorder: Arc::new(Mutex::new(None)),
+            bg_tasks: Mutex::new(Vec::new()),
+            shutting_down: AtomicBool::new(false),
             dropped_recording_batches: Arc::new(AtomicU64::new(0)),
             event_tx,
             event_rx,
@@ -145,6 +158,23 @@ impl EngineRuntime {
     #[inline]
     fn send_event_nonblocking(&self, ev: EngineEvent) {
         let _ = self.event_tx.try_send(ev);
+    }
+
+    /// Spawns a tracked background I/O task that is guaranteed to be joined on `shutdown()`.
+    fn spawn_tracked<F>(&self, f: F)
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let handle = thread::spawn(f);
+        self.track_handle(handle);
+    }
+
+    fn track_handle(&self, handle: JoinHandle<()>) {
+        if let Ok(mut guard) = self.bg_tasks.lock() {
+            // Reap already-finished handles so the vector stays tiny.
+            guard.retain(|h| !h.is_finished());
+            guard.push(handle);
+        }
     }
 
     /// Monotonic milliseconds since runtime startup (used for glow decay & state machine timestamps).
@@ -222,6 +252,29 @@ impl EngineRuntime {
             .unwrap_or_else(|| id.0.clone())
     }
 
+    /// Deterministic, idempotent graceful shutdown:
+    /// 1. Stops active capture (flushing any in-flight tail lines into the active recorder and killing child procs).
+    /// 2. Finalizes any active recording (`fsync` + atomic `.lsarc.tmp` -> `.lsarc` rename).
+    /// 3. Joins all tracked background I/O tasks (previously stopped recordings, slice exports, config saves).
+    /// 4. Cleans up extracted external-editor temp cache.
+    pub fn shutdown(&self) {
+        if self.shutting_down.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.stop_capture_internal();
+        self.stop_recording_sync();
+        let handles: Vec<JoinHandle<()>> = self
+            .bg_tasks
+            .lock()
+            .ok()
+            .map(|mut g| std::mem::take(&mut *g))
+            .unwrap_or_default();
+        for h in handles {
+            let _ = h.join();
+        }
+        let _ = self.archive_store.cleanup_temp_cache();
+    }
+
     /// Executes a single `Effect` produced by `logstream_core::reduce`.
     pub fn execute_effect(
         self: &Arc<Self>,
@@ -229,6 +282,10 @@ impl EngineRuntime {
         rules: &[HighlightRule],
         external_editor: Option<&str>,
     ) {
+        if self.shutting_down.load(Ordering::Relaxed) {
+            return;
+        }
+
         match effect {
             Effect::SwitchCaptureDevice(device_id) => {
                 self.stop_capture_internal();
@@ -270,7 +327,7 @@ impl EngineRuntime {
                 let max_lines = self.max_lines;
                 let tx = self.event_tx.clone();
                 let now_unix = Self::unix_now_ms();
-                thread::spawn(move || {
+                self.spawn_tracked(move || {
                     match store.save_preview_slice(
                         archive_id,
                         device_id,
@@ -302,7 +359,7 @@ impl EngineRuntime {
                 let rules_owned = rules.to_vec();
                 let snapshot = self.snapshot_handle.load_full();
                 let filter_engine = Arc::clone(&self.filter_engine);
-                thread::spawn(move || {
+                self.spawn_tracked(move || {
                     if let Ok(mut eng) = filter_engine.lock() {
                         eng.rebuild(rules_revision, &rules_owned, &snapshot);
                     }
@@ -312,7 +369,7 @@ impl EngineRuntime {
             Effect::RefreshArchiveLibrary => {
                 let store = self.archive_store.clone();
                 let tx = self.event_tx.clone();
-                thread::spawn(move || match store.list_archives() {
+                self.spawn_tracked(move || match store.list_archives() {
                     Ok(list) => {
                         let _ = tx.try_send(EngineEvent::ArchivesRefreshed(list));
                     }
@@ -328,7 +385,7 @@ impl EngineRuntime {
                 let store = self.archive_store.clone();
                 let tx = self.event_tx.clone();
                 let cap = self.max_lines.max(200_000);
-                thread::spawn(
+                self.spawn_tracked(
                     move || match store.load_archive_into_ring(&archive_id, cap) {
                         Ok((meta, ring)) => {
                             let snapshot = ring.load_snapshot();
@@ -348,7 +405,7 @@ impl EngineRuntime {
                 let store = self.archive_store.clone();
                 let editor = external_editor.map(|s| s.to_string());
                 let tx = self.event_tx.clone();
-                thread::spawn(move || {
+                self.spawn_tracked(move || {
                     match store.open_in_external_editor(&archive_id, editor.as_deref()) {
                         Ok(path) => {
                             let _ = tx.try_send(EngineEvent::StatusNotice(format!(
@@ -383,7 +440,7 @@ impl EngineRuntime {
             } => {
                 let store = self.archive_store.clone();
                 let tx = self.event_tx.clone();
-                thread::spawn(move || match store.rename_archive(&archive_id, new_title) {
+                self.spawn_tracked(move || match store.rename_archive(&archive_id, new_title) {
                     Ok(meta) => {
                         let _ = tx.try_send(EngineEvent::StatusNotice(format!(
                             "归档已重命名为 {}",
@@ -403,7 +460,7 @@ impl EngineRuntime {
             Effect::DeleteArchiveFile { archive_id } => {
                 let store = self.archive_store.clone();
                 let tx = self.event_tx.clone();
-                thread::spawn(move || {
+                self.spawn_tracked(move || {
                     if let Err(err) = store.delete_archive(&archive_id) {
                         let _ =
                             tx.try_send(EngineEvent::StatusNotice(format!("删除归档失败: {err}")));
@@ -419,7 +476,7 @@ impl EngineRuntime {
             } => {
                 let store = self.archive_store.clone();
                 let tx = self.event_tx.clone();
-                thread::spawn(move || {
+                self.spawn_tracked(move || {
                     let dest = PathBuf::from(&destination_path);
                     match store.export_archive(&archive_id, &dest) {
                         Ok(()) => {
@@ -439,7 +496,7 @@ impl EngineRuntime {
 
             Effect::PersistConfig(cfg) => {
                 let path = self.config_path.clone();
-                thread::spawn(move || {
+                self.spawn_tracked(move || {
                     if let Some(parent) = path.parent() {
                         let _ = fs::create_dir_all(parent);
                     }
@@ -514,6 +571,9 @@ impl EngineRuntime {
 
             loop {
                 if stop_clone.load(Ordering::Relaxed) {
+                    if !batch_raw.is_empty() || !batch_strings.is_empty() {
+                        runtime.flush_batch(&mut batch_raw, &mut batch_strings);
+                    }
                     break;
                 }
 
@@ -526,7 +586,7 @@ impl EngineRuntime {
                 match buf_reader.read_until(b'\n', &mut raw_line) {
                     Ok(0) => {
                         // EOF
-                        if !batch_raw.is_empty() {
+                        if !batch_raw.is_empty() || !batch_strings.is_empty() {
                             runtime.flush_batch(&mut batch_raw, &mut batch_strings);
                         }
                         if !stop_clone.load(Ordering::Relaxed) {
@@ -551,7 +611,9 @@ impl EngineRuntime {
                         batch_raw.push(raw_line.clone());
                         window_lines += 1;
 
-                        let should_flush = batch_raw.len() >= BATCH_MAX_LINES
+                        let force_flush = runtime.force_flush_capture.swap(false, Ordering::AcqRel);
+                        let should_flush = force_flush
+                            || batch_raw.len() >= BATCH_MAX_LINES
                             || last_flush.elapsed() >= Duration::from_millis(BATCH_FLUSH_MS);
                         if should_flush {
                             runtime.flush_batch(&mut batch_raw, &mut batch_strings);
@@ -576,7 +638,7 @@ impl EngineRuntime {
                         }
                     }
                     Err(_) => {
-                        if !batch_raw.is_empty() {
+                        if !batch_raw.is_empty() || !batch_strings.is_empty() {
                             runtime.flush_batch(&mut batch_raw, &mut batch_strings);
                         }
                         if !stop_clone.load(Ordering::Relaxed) {
@@ -607,31 +669,30 @@ impl EngineRuntime {
     fn flush_batch(&self, batch_raw: &mut Vec<Vec<u8>>, batch_strings: &mut Vec<String>) {
         let now_ms = self.now_ms();
         let delta = batch_raw.len() as u64;
-        if delta == 0 {
-            return;
-        }
 
-        let snapshot = if let Ok(mut ring) = self.ring.lock() {
-            ring.push_raw_batch(batch_raw.drain(..), now_ms)
-        } else {
-            batch_raw.clear();
-            self.snapshot_handle.load_full()
-        };
+        if delta > 0 {
+            let snapshot = if let Ok(mut ring) = self.ring.lock() {
+                ring.push_raw_batch(batch_raw.drain(..), now_ms)
+            } else {
+                batch_raw.clear();
+                self.snapshot_handle.load_full()
+            };
 
-        let is_matched_only = self
-            .filter_mode
-            .lock()
-            .map(|m| *m == FilterMode::MatchedOnly)
-            .unwrap_or(false);
-        if is_matched_only {
-            if let Ok(mut eng) = self.filter_engine.lock() {
-                eng.update_incremental(&snapshot);
+            let is_matched_only = self
+                .filter_mode
+                .lock()
+                .map(|m| *m == FilterMode::MatchedOnly)
+                .unwrap_or(false);
+            if is_matched_only {
+                if let Ok(mut eng) = self.filter_engine.lock() {
+                    eng.update_incremental(&snapshot);
+                }
             }
-        }
 
-        // Coalesce high-frequency ring updates atomically instead of spamming the event channel.
-        self.pending_ring_delta.fetch_add(delta, Ordering::Relaxed);
-        self.ring_dirty.store(true, Ordering::Release);
+            // Coalesce high-frequency ring updates atomically instead of spamming the event channel.
+            self.pending_ring_delta.fetch_add(delta, Ordering::Relaxed);
+            self.ring_dirty.store(true, Ordering::Release);
+        }
 
         // Tee into non-blocking bounded recording channel if active.
         if !batch_strings.is_empty() {
@@ -730,7 +791,15 @@ impl EngineRuntime {
         }
     }
 
+    /// Requests the capture loop to flush any in-flight recording tail, then signals `Finish`
+    /// and tracks the finalizer thread so `shutdown()` always waits for `fsync` + rename.
     fn stop_recording_internal(&self, archive_id: &ArchiveId) {
+        self.force_flush_capture.store(true, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_millis(25);
+        while self.force_flush_capture.load(Ordering::Acquire) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+        }
+
         let taken = self.active_recorder.lock().ok().and_then(|mut g| {
             if g.as_ref().map(|r| &r.archive_id) == Some(archive_id) {
                 g.take()
@@ -741,10 +810,8 @@ impl EngineRuntime {
         if let Some(mut rec) = taken {
             let _ = rec.tx.send(RecordCommand::Finish);
             if let Some(handle) = rec.join.take() {
-                // Join off the UI thread so Zstd finish never stalls rendering.
-                thread::spawn(move || {
-                    let _ = handle.join();
-                });
+                // Keep UI non-blocking while ensuring `shutdown()` joins this finalizer.
+                self.track_handle(handle);
             }
         }
     }
@@ -762,28 +829,78 @@ impl EngineRuntime {
 
 impl Drop for EngineRuntime {
     fn drop(&mut self) {
-        self.stop_capture_internal();
-        self.stop_recording_sync();
+        self.shutdown();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use logstream_core::{AppConfig, DeviceId};
+    use logstream_core::{AppConfig, ArchiveId, DeviceId};
     use tempfile::tempdir;
 
+    #[test]
+    fn graceful_shutdown_finalizes_active_recording_and_leaves_no_tmp_files() {
+        let dir = tempdir().unwrap();
+        let cfg = AppConfig::default();
+        let runtime = EngineRuntime::new(dir.path().join("data"), dir.path().join("tmp"), &cfg);
+
+        let shell_id = DeviceId("proc://system-heartbeat".to_string());
+        let rec_id = ArchiveId("rec_shutdown_test".to_string());
+
+        runtime.execute_effect(
+            Effect::SwitchCaptureDevice(shell_id.clone()),
+            &cfg.default_highlight_rules,
+            None,
+        );
+        runtime.execute_effect(
+            Effect::BeginRecordingStream {
+                archive_id: rec_id.clone(),
+                device_id: shell_id,
+            },
+            &cfg.default_highlight_rules,
+            None,
+        );
+
+        // Allow real OS process to emit at least 2-3 lines.
+        thread::sleep(Duration::from_millis(800));
+
+        // Trigger graceful shutdown WITHOUT calling StopRecording first.
+        runtime.shutdown();
+        // Idempotent second call must be a no-op.
+        runtime.shutdown();
+
+        let archives = runtime.archive_store.list_archives().unwrap();
+        let saved = archives
+            .iter()
+            .find(|m| m.id == rec_id)
+            .expect("shutdown must finalize active recording into .lsarc");
+        assert!(
+            saved.line_count > 0,
+            "finalized recording should contain lines"
+        );
+
+        // Verify zero leftover .lsarc.tmp files in archives_dir.
+        for entry in fs::read_dir(&runtime.archive_store.archives_dir).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().to_string();
+            assert!(
+                !name.ends_with(".tmp"),
+                "found leftover tmp archive after graceful shutdown: {name}"
+            );
+        }
+    }
+
+    #[cfg(feature = "mock-device")]
     #[test]
     fn no_thread_or_child_leak_on_rapid_device_switching_including_paused_mock() {
         let dir = tempdir().unwrap();
         let cfg = AppConfig::default();
         let runtime = EngineRuntime::new(dir.path().join("data"), dir.path().join("tmp"), &cfg);
 
-        // Pause the mock generator so MockLogReader sits inside its paused sleep loop.
         runtime.mock_controls.set_paused(true);
 
         let mock_id = DeviceId(MockHighFreqProvider::DEVICE_ID.to_string());
-        let shell_id = DeviceId("cmd://local-demo".to_string());
+        let shell_id = DeviceId("proc://system-heartbeat".to_string());
 
         let start = Instant::now();
         for i in 0..8 {
@@ -800,7 +917,7 @@ mod tests {
             thread::sleep(Duration::from_millis(25));
         }
 
-        runtime.stop_capture_internal();
+        runtime.shutdown();
         let elapsed = start.elapsed();
         assert!(
             elapsed < Duration::from_secs(5),
@@ -808,6 +925,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "mock-device")]
     #[test]
     fn no_unbounded_memory_or_queue_growth_under_50k_lps_soak() {
         let dir = tempdir().unwrap();
@@ -824,8 +942,6 @@ mod tests {
             None,
         );
 
-        // Deliberately do NOT drain UI events or call take_ring_update() to simulate
-        // a minimized / throttled UI window under 50k lines/s load.
         thread::sleep(Duration::from_millis(1200));
 
         assert!(
@@ -846,11 +962,10 @@ mod tests {
             snap.physical_bytes()
         );
 
-        // Coalesced ring update returns a single combined delta, never a backlog of events.
         let coalesced = runtime.take_ring_update();
         assert!(coalesced.is_some());
         assert!(runtime.take_ring_update().is_none());
 
-        runtime.stop_capture_internal();
+        runtime.shutdown();
     }
 }

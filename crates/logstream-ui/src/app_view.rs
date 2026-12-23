@@ -13,14 +13,18 @@ use gpui::{
     IntoElement, KeyDownEvent, Render, ScrollEvent, ScrollStrategy, Subscription, Task,
     UniformListScrollHandle, Window,
 };
+#[cfg(feature = "mock-device")]
+use logstream_core::DeviceId;
 use logstream_core::{
     compute_glow_alpha, compute_tail_slide_offset_px, reduce, Action, ActiveView, AppConfig,
-    AppState, ArchiveId, ArchiveMeta, DensityBucket, DeviceId, FilterMode, HighlightRule, LineId,
+    AppState, ArchiveId, ArchiveMeta, DensityBucket, FilterMode, HighlightRule, LineId,
     RainbowColorMode, ViewportAnchor,
 };
+#[cfg(feature = "mock-device")]
+use logstream_engine::MockHighFreqProvider;
 use logstream_engine::{
-    compute_density_buckets, search_snapshot, EngineEvent, MockHighFreqProvider, RingSnapshot,
-    SharedRuntime, VisibleLineSource,
+    compute_density_buckets, search_snapshot, EngineEvent, RingSnapshot, SharedRuntime,
+    VisibleLineSource,
 };
 use regex::Regex;
 use std::cell::RefCell;
@@ -162,24 +166,27 @@ impl LogStreamView {
             ),
         );
 
-        // Initial device discovery and auto-select MockHighFreqProvider
+        // Initial device discovery; only auto-select MockHighFreqProvider when compiled with `mock-device`.
         let devices = runtime.poll_devices();
         let now_ms = runtime.now_ms();
         let (s, _) = reduce(&state, Action::DevicesUpdated(devices), now_ms);
         state = s;
 
-        let (s, effs) = reduce(
-            &state,
-            Action::SelectDevice(DeviceId(MockHighFreqProvider::DEVICE_ID.to_string())),
-            now_ms,
-        );
-        state = s;
-        for eff in effs {
-            runtime.execute_effect(
-                eff,
-                &state.highlight_rules,
-                state.config.external_editor_command.as_deref(),
+        #[cfg(feature = "mock-device")]
+        {
+            let (s, effs) = reduce(
+                &state,
+                Action::SelectDevice(DeviceId(MockHighFreqProvider::DEVICE_ID.to_string())),
+                now_ms,
             );
+            state = s;
+            for eff in effs {
+                runtime.execute_effect(
+                    eff,
+                    &state.highlight_rules,
+                    state.config.external_editor_command.as_deref(),
+                );
+            }
         }
 
         runtime.execute_effect(
@@ -896,13 +903,22 @@ mod tests {
         let dir = tempdir().unwrap();
         let cfg = AppConfig::default();
         let runtime = EngineRuntime::new(dir.path().join("data"), dir.path().join("tmp"), &cfg);
+        #[cfg(feature = "mock-device")]
         runtime.mock_controls.set_paused(true);
 
         let view = cx.new(|cx| LogStreamView::new(Arc::clone(&runtime), cfg, cx));
 
         view.update(cx, |this, cx| {
             assert_eq!(this.state().active_view, ActiveView::LiveStream);
+            #[cfg(feature = "mock-device")]
             assert!(this.state().capture.active_device_id().is_some());
+            #[cfg(not(feature = "mock-device"))]
+            {
+                assert!(this.state().capture.active_device_id().is_none());
+                let first_dev = this.state().devices[0].id.clone();
+                this.dispatch(Action::SelectDevice(first_dev), cx);
+                assert!(this.state().capture.active_device_id().is_some());
+            }
 
             // Custom regex input submission
             let initial_rules = this.state().highlight_rules.len();
