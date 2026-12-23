@@ -52,9 +52,9 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - uses: Swatinem/rust-cache@v2
       - name: Build release binary
-        run: |
-          cargo build --release --locked -p logstream-app \
-            --features mock-device
+        run: >-
+          cargo build --release --locked -p logstream-app
+          --features mock-device
       - name: Package Windows zip
         if: runner.os == 'Windows'
         shell: pwsh
