@@ -62,15 +62,15 @@ jobs:
           $tag = $env:RELEASE_TAG
           $name = "logstream-$tag-windows-x86_64"
           $dir = "dist/$name"
+          $zip = "dist/$name.zip"
           New-Item -ItemType Directory -Force $dir | Out-Null
           Copy-Item target/release/logstream.exe $dir
           $docs = @("README.md", "README.zh-CN.md", "LICENSE")
           Copy-Item -Path $docs -Destination $dir
-          Compress-Archive -Path "$dir/*" \
-            -DestinationPath "dist/$name.zip"
-          $hash = (Get-FileHash "dist/$name.zip" \
-            -Algorithm SHA256).Hash.ToLower()
-          "$hash  $name.zip" | Add-Content dist/SHA256SUMS.txt
+          Compress-Archive -Path "$dir/*" -DestinationPath $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256)
+          "$($hash.Hash.ToLower())  $name.zip" |
+            Add-Content dist/SHA256SUMS.txt
       - name: Package Linux tarball
         if: runner.os == 'Linux'
         run: |
