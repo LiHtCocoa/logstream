@@ -74,4 +74,4 @@ For archived logs, `session.log` is streamed into an independent `ChunkedRingBuf
 - `logstream-core`: property tests for highlight span invariants and state-machine transitions; deterministic glow/highlight/state tests.
 - `logstream-engine`: 500k-line bounded-memory ring stress, 100k-line 10x compression, archive atomicity/rename/temp cache, incremental filtering, real-process stdout, graceful-shutdown finalization with active recording and no leftover tmp files; mock-feature tests add 50k lines/s memory soak and rapid device-switch thread/child leak checks.
 - `logstream-ui`: headless GPUI test covering initialization, custom regex rules, search and recording toggle.
-- CI runs formatting, Clippy with `-D warnings` and `--all-features`, default and all-features workspace tests, and a release build across Linux, Windows and macOS.
+- CI runs formatting, Clippy with `-D warnings` and `--all-features`, default and all-features workspace tests, and a release build across Linux and Windows.

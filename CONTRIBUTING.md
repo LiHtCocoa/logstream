@@ -31,4 +31,4 @@ The optional `mock-device` feature enables the synthetic high-frequency log sour
 
 - Keep changes focused and explain the user-visible effect.
 - Update `README.md`, `docs/`, or `CHANGELOG.md` when behavior, configuration or setup changes.
-- Ensure CI (fmt, clippy with all features, default and all-features tests, release build) passes on all supported platforms.
+- Ensure CI (fmt, clippy with all features, default and all-features tests, release build) passes on Linux and Windows.
