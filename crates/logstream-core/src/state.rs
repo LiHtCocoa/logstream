@@ -105,6 +105,7 @@ pub enum Action {
     ArchivesLoaded(Vec<ArchiveMeta>),
     SetArchiveFilter(ArchiveFilter),
     OpenArchiveExternal(ArchiveId),
+    RevealArchiveFolder(ArchiveId),
     DeleteArchive(ArchiveId),
     RenameArchive {
         archive_id: ArchiveId,
@@ -154,6 +155,9 @@ pub enum Effect {
         archive_id: ArchiveId,
     },
     ExtractAndOpenInEditor {
+        archive_id: ArchiveId,
+    },
+    RevealArchiveInFolder {
         archive_id: ArchiveId,
     },
     DeleteArchiveFile {
@@ -540,6 +544,10 @@ pub fn reduce(state: &AppState, action: Action, now_ms: u64) -> (AppState, Vec<E
 
         Action::OpenArchiveExternal(archive_id) => {
             effects.push(Effect::ExtractAndOpenInEditor { archive_id });
+        }
+
+        Action::RevealArchiveFolder(archive_id) => {
+            effects.push(Effect::RevealArchiveInFolder { archive_id });
         }
 
         Action::DeleteArchive(archive_id) => {

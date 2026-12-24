@@ -429,6 +429,24 @@ impl EngineRuntime {
                 });
             }
 
+            Effect::RevealArchiveInFolder { archive_id } => {
+                let store = self.archive_store.clone();
+                let tx = self.event_tx.clone();
+                self.spawn_tracked(move || match store.reveal_in_folder(&archive_id) {
+                    Ok(path) => {
+                        let _ = tx.try_send(EngineEvent::StatusNotice(format!(
+                            "已打开归档所在目录: {}",
+                            path.display()
+                        )));
+                    }
+                    Err(err) => {
+                        let _ = tx.try_send(EngineEvent::StatusNotice(format!(
+                            "打开文件夹失败: {err}"
+                        )));
+                    }
+                });
+            }
+
             Effect::ClearRingBuffer => {
                 if let Ok(mut ring) = self.ring.lock() {
                     ring.clear();
