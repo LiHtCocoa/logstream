@@ -3,8 +3,8 @@ use crate::detail_drawer::render_detail_drawer;
 use crate::format::{format_bytes, format_count, format_duration_ms};
 use crate::theme::{self, ROW_HEIGHT_PX};
 use gpui::{
-    ClipboardItem, Context, FontWeight, Hsla, IntoElement, Render, Window, div, prelude::*, px,
-    uniform_list,
+    div, prelude::*, px, uniform_list, ClipboardItem, Context, FontWeight, Hsla, IntoElement,
+    Render, Window,
 };
 use logstream_core::{Action, ActiveView, ArchiveFilter, ArchiveKind, ArchiveMeta};
 use std::ops::Range;
@@ -167,7 +167,9 @@ pub fn render_archive_library(
                 .justify_center()
                 .text_sm()
                 .text_color(theme::text_muted())
-                .child("暂无归档文件。请在“实时日志流”中点击“开始全量录制”或“保存当前 5 万行切片”。")
+                .child(
+                    "暂无归档文件。请在“实时日志流”中点击“开始全量录制”或“保存当前 5 万行切片”。",
+                )
                 .into_any_element()
         } else {
             div()
@@ -301,17 +303,19 @@ pub fn render_archive_library(
                                         theme::text_primary(),
                                         theme::border_strong(),
                                     )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            archive_path_str.clone(),
-                                        ));
-                                        this.dispatch(
-                                            Action::NotifyStatus(format!(
-                                                "已复制文件路径: {archive_path_str}"
-                                            )),
-                                            cx,
-                                        );
-                                    })),
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                archive_path_str.clone(),
+                                            ));
+                                            this.dispatch(
+                                                Action::NotifyStatus(format!(
+                                                    "已复制文件路径: {archive_path_str}"
+                                                )),
+                                                cx,
+                                            );
+                                        },
+                                    )),
                                 )
                                 // 2. 应用内查看
                                 .child(
@@ -322,14 +326,16 @@ pub fn render_archive_library(
                                         theme::accent_blue(),
                                         theme::border_strong(),
                                     )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.dispatch(
-                                            Action::Navigate(ActiveView::ArchiveViewer {
-                                                archive_id: id_view.clone(),
-                                            }),
-                                            cx,
-                                        );
-                                    })),
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.dispatch(
+                                                Action::Navigate(ActiveView::ArchiveViewer {
+                                                    archive_id: id_view.clone(),
+                                                }),
+                                                cx,
+                                            );
+                                        },
+                                    )),
                                 )
                                 // 3. 外部编辑器打开
                                 .child(
@@ -340,12 +346,14 @@ pub fn render_archive_library(
                                         theme::text_primary(),
                                         theme::border_strong(),
                                     )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.dispatch(
-                                            Action::OpenArchiveExternal(id_ext.clone()),
-                                            cx,
-                                        );
-                                    })),
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.dispatch(
+                                                Action::OpenArchiveExternal(id_ext.clone()),
+                                                cx,
+                                            );
+                                        },
+                                    )),
                                 )
                                 // 4. 打开文件夹
                                 .child(
@@ -356,12 +364,14 @@ pub fn render_archive_library(
                                         theme::accent_amber(),
                                         theme::border_strong(),
                                     )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.dispatch(
-                                            Action::RevealArchiveFolder(id_folder.clone()),
-                                            cx,
-                                        );
-                                    })),
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.dispatch(
+                                                Action::RevealArchiveFolder(id_folder.clone()),
+                                                cx,
+                                            );
+                                        },
+                                    )),
                                 )
                                 // 5. 删除
                                 .child(
@@ -372,9 +382,14 @@ pub fn render_archive_library(
                                         theme::accent_red(),
                                         theme::bg_app(),
                                     )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.dispatch(Action::DeleteArchive(id_del.clone()), cx);
-                                    })),
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.dispatch(
+                                                Action::DeleteArchive(id_del.clone()),
+                                                cx,
+                                            );
+                                        },
+                                    )),
                                 ),
                         )
                 }))
@@ -422,17 +437,20 @@ pub fn render_archive_viewer(
                         }))
                         .child("← 返回归档库"),
                 )
-                .child(div().text_xs().text_color(theme::text_primary()).child(
-                    match &meta {
-                        Some(m) => format!(
-                            "{} · {} 行 · 压缩率 {:.1}x",
-                            m.display_title(),
-                            format_count(m.line_count as usize),
-                            m.compression_ratio()
-                        ),
-                        None => "正在流式解压归档...".to_string(),
-                    },
-                )),
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::text_primary())
+                        .child(match &meta {
+                            Some(m) => format!(
+                                "{} · {} 行 · 压缩率 {:.1}x",
+                                m.display_title(),
+                                format_count(m.line_count as usize),
+                                m.compression_ratio()
+                            ),
+                            None => "正在流式解压归档...".to_string(),
+                        }),
+                ),
         )
         .when_some(meta.clone(), |el, m| {
             let id_ext = m.id.clone();
@@ -492,12 +510,13 @@ pub fn render_archive_viewer(
                                             .hover(|s| s.bg(theme::bg_row_hover()))
                                             .cursor_pointer()
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                let next_sel =
-                                                    if this.state().selected_line == Some(line_id) {
-                                                        None
-                                                    } else {
-                                                        Some(line_id)
-                                                    };
+                                                let next_sel = if this.state().selected_line
+                                                    == Some(line_id)
+                                                {
+                                                    None
+                                                } else {
+                                                    Some(line_id)
+                                                };
                                                 this.dispatch(Action::SelectLine(next_sel), cx);
                                             }))
                                             .child(

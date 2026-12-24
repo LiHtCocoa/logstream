@@ -440,9 +440,8 @@ impl EngineRuntime {
                         )));
                     }
                     Err(err) => {
-                        let _ = tx.try_send(EngineEvent::StatusNotice(format!(
-                            "打开文件夹失败: {err}"
-                        )));
+                        let _ = tx
+                            .try_send(EngineEvent::StatusNotice(format!("打开文件夹失败: {err}")));
                     }
                 });
             }
@@ -709,7 +708,8 @@ impl EngineRuntime {
                 .map(|m| *m == FilterMode::MatchedOnly)
                 .unwrap_or(false);
             if is_matched_only {
-                let (matched_delta, filter_changed) = if let Ok(mut eng) = self.filter_engine.lock() {
+                let (matched_delta, filter_changed) = if let Ok(mut eng) = self.filter_engine.lock()
+                {
                     eng.update_incremental(&snapshot)
                 } else {
                     (0, false)

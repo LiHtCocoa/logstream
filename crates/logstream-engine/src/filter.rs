@@ -442,7 +442,12 @@ mod tests {
         assert!(engine.load_index().matched_ids.is_empty());
 
         // Push 3 matching ERROR lines -> newly_matched must be 3.
-        let errs = vec!["ERROR boom 1", "plain ignore", "ERROR boom 2", "ERROR boom 3"];
+        let errs = vec![
+            "ERROR boom 1",
+            "plain ignore",
+            "ERROR boom 2",
+            "ERROR boom 3",
+        ];
         let snap2 = ring.push_str_batch(&errs, 200);
         let (matched2, changed2) = engine.update_incremental(&snap2);
         assert_eq!(matched2, 3);

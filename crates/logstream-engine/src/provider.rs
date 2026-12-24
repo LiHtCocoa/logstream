@@ -402,7 +402,8 @@ impl CommandStreamProvider {
     }
 
     fn discover_hdc_devices(&self) -> Vec<DeviceInfo> {
-        let Ok(out) = configure_no_window(Command::new("hdc").args(["list", "targets"])).output() else {
+        let Ok(out) = configure_no_window(Command::new("hdc").args(["list", "targets"])).output()
+        else {
             return Vec::new();
         };
         if !out.status.success() {
