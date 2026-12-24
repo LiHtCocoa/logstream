@@ -317,9 +317,12 @@ impl ArchiveStore {
             }
             #[cfg(target_os = "windows")]
             {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
                 let _ = Command::new("cmd")
                     .args(["/C", "start", ""])
                     .arg(&log_path)
+                    .creation_flags(CREATE_NO_WINDOW)
                     .spawn();
             }
             #[cfg(all(unix, not(target_os = "macos")))]
@@ -329,6 +332,32 @@ impl ArchiveStore {
         }
 
         Ok(log_path)
+    }
+
+    /// Opens the OS file manager and highlights/reveals the `.lsarc` archive file.
+    pub fn reveal_in_folder(&self, archive_id: &ArchiveId) -> Result<PathBuf> {
+        let path = self.archive_path(archive_id);
+        if !path.exists() {
+            bail!("archive not found: {}", path.display());
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            let _ = Command::new("explorer")
+                .arg(format!("/select,{}", path.display()))
+                .spawn();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = Command::new("open").arg("-R").arg(&path).spawn();
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let target_dir = path.parent().unwrap_or(&self.archives_dir);
+            let _ = Command::new("xdg-open").arg(target_dir).spawn();
+        }
+
+        Ok(path)
     }
 
     /// Deletes an archive file from disk.

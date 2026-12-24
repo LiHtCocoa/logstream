@@ -105,6 +105,7 @@ pub enum Action {
     ArchivesLoaded(Vec<ArchiveMeta>),
     SetArchiveFilter(ArchiveFilter),
     OpenArchiveExternal(ArchiveId),
+    RevealArchiveFolder(ArchiveId),
     DeleteArchive(ArchiveId),
     RenameArchive {
         archive_id: ArchiveId,
@@ -154,6 +155,9 @@ pub enum Effect {
         archive_id: ArchiveId,
     },
     ExtractAndOpenInEditor {
+        archive_id: ArchiveId,
+    },
+    RevealArchiveInFolder {
         archive_id: ArchiveId,
     },
     DeleteArchiveFile {
@@ -483,6 +487,18 @@ pub fn reduce(state: &AppState, action: Action, now_ms: u64) -> (AppState, Vec<E
         Action::SetFilterMode(mode) => {
             if next.filter_mode != mode {
                 next.filter_mode = mode;
+                if let ViewportAnchor::Pinned {
+                    anchor_line,
+                    offset_px,
+                    ..
+                } = next.anchor
+                {
+                    next.anchor = ViewportAnchor::Pinned {
+                        anchor_line,
+                        offset_px,
+                        unseen_new_lines: 0,
+                    };
+                }
                 if mode == FilterMode::MatchedOnly {
                     effects.push(Effect::RebuildFilterIndex {
                         rules_revision: next.rules_revision,
@@ -528,6 +544,10 @@ pub fn reduce(state: &AppState, action: Action, now_ms: u64) -> (AppState, Vec<E
 
         Action::OpenArchiveExternal(archive_id) => {
             effects.push(Effect::ExtractAndOpenInEditor { archive_id });
+        }
+
+        Action::RevealArchiveFolder(archive_id) => {
+            effects.push(Effect::RevealArchiveInFolder { archive_id });
         }
 
         Action::DeleteArchive(archive_id) => {

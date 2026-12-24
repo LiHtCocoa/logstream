@@ -3066,7 +3066,7 @@ dependencies = [
 
 [[package]]
 name = "logstream-app"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "gpui",
  "gpui_platform",
@@ -3078,7 +3078,7 @@ dependencies = [
 
 [[package]]
 name = "logstream-core"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "proptest",
  "serde",
@@ -3086,7 +3086,7 @@ dependencies = [
 
 [[package]]
 name = "logstream-engine"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -3101,7 +3101,7 @@ dependencies = [
 
 [[package]]
 name = "logstream-ui"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "arc-swap",
  "gpui",
