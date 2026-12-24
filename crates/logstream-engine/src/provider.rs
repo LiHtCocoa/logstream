@@ -453,8 +453,11 @@ impl CommandStreamProvider {
     }
 
     fn spawn_cancellable_child(program: &str, args: &[&str]) -> Result<OpenedStream> {
-        let mut child = Command::new(program)
+        let mut cmd = Command::new(program);
+        configure_no_window(&mut cmd);
+        let mut child = cmd
             .args(args)
+            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
