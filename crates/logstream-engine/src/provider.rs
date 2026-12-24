@@ -294,6 +294,19 @@ impl Read for MockLogReader {
     }
 }
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[inline]
+fn configure_no_window(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// Real OS process stdout stream provider (local shell streams, `adb logcat`, `hdc hilog`, Serial).
 pub struct CommandStreamProvider {
     presets: Vec<(DeviceInfo, String, Vec<String>)>,
@@ -360,7 +373,7 @@ impl CommandStreamProvider {
     }
 
     fn discover_adb_devices(&self) -> Vec<DeviceInfo> {
-        let Ok(out) = Command::new("adb").arg("devices").output() else {
+        let Ok(out) = configure_no_window(Command::new("adb").arg("devices")).output() else {
             return Vec::new();
         };
         if !out.status.success() {
@@ -389,7 +402,7 @@ impl CommandStreamProvider {
     }
 
     fn discover_hdc_devices(&self) -> Vec<DeviceInfo> {
-        let Ok(out) = Command::new("hdc").args(["list", "targets"]).output() else {
+        let Ok(out) = configure_no_window(Command::new("hdc").args(["list", "targets"])).output() else {
             return Vec::new();
         };
         if !out.status.success() {

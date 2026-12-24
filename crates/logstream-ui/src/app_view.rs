@@ -640,7 +640,9 @@ impl LogStreamView {
                 .scroll_to_item(total_len - 1, ScrollStrategy::Bottom);
         }
 
-        let tail_slide_px = if is_follow_tail {
+        let raw_buffered_len = self.runtime.snapshot_handle().load().len();
+        let is_matched_only = self.state.filter_mode == FilterMode::MatchedOnly;
+        let tail_slide_px = if is_follow_tail && total_len > 0 && !is_matched_only {
             let snap = self.runtime.snapshot_handle().load_full();
             compute_tail_slide_offset_px(
                 snap.last_batch_arrived_ms,
@@ -655,8 +657,8 @@ impl LogStreamView {
         let unseen_new = match self.state.anchor {
             ViewportAnchor::Pinned {
                 unseen_new_lines, ..
-            } => Some(unseen_new_lines),
-            ViewportAnchor::FollowTail => None,
+            } if total_len > 0 => Some(unseen_new_lines),
+            _ => None,
         };
 
         let selected_line = self.state.selected_line;
@@ -767,6 +769,29 @@ impl LogStreamView {
                 ),
             )
             .child(scrollbar)
+            .when(total_len == 0, |el| {
+                let empty_msg = if is_matched_only && raw_buffered_len > 0 {
+                    format!(
+                        "仅看命中行模式：当前缓冲 {} 行，暂无命中已启用高亮规则的日志",
+                        format_count(raw_buffered_len)
+                    )
+                } else if self.state.capture.active_device_id().is_some() {
+                    "正在等待设备日志流入...".to_string()
+                } else {
+                    "请在左侧选择一个在线设备开始采集日志".to_string()
+                };
+                el.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_sm()
+                        .text_color(theme::text_muted())
+                        .child(empty_msg),
+                )
+            })
             .when_some(unseen_new, |el, unseen| {
                 el.child(
                     div()

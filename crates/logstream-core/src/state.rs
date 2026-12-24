@@ -483,6 +483,18 @@ pub fn reduce(state: &AppState, action: Action, now_ms: u64) -> (AppState, Vec<E
         Action::SetFilterMode(mode) => {
             if next.filter_mode != mode {
                 next.filter_mode = mode;
+                if let ViewportAnchor::Pinned {
+                    anchor_line,
+                    offset_px,
+                    ..
+                } = next.anchor
+                {
+                    next.anchor = ViewportAnchor::Pinned {
+                        anchor_line,
+                        offset_px,
+                        unseen_new_lines: 0,
+                    };
+                }
                 if mode == FilterMode::MatchedOnly {
                     effects.push(Effect::RebuildFilterIndex {
                         rules_revision: next.rules_revision,

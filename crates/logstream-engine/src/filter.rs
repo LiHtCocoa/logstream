@@ -247,33 +247,51 @@ impl FilterEngine {
             matched_ids: Vec::new(),
             scanned_up_to: None,
         };
-        self.update_incremental(snapshot);
+        let (_, changed) = self.update_incremental(snapshot);
+        if !changed {
+            self.published.store(Arc::new(self.current.clone()));
+        }
     }
 
     /// Incrementally scans only lines newer than `scanned_up_to` and prunes evicted IDs.
-    pub fn update_incremental(&mut self, snapshot: &RingSnapshot) {
+    /// Returns `(newly_matched_count, index_changed)`.
+    pub fn update_incremental(&mut self, snapshot: &RingSnapshot) -> (u64, bool) {
         let Some(newest) = snapshot.newest_line_id else {
+            let changed =
+                !self.current.matched_ids.is_empty() || self.current.scanned_up_to.is_some();
             self.current.matched_ids.clear();
             self.current.scanned_up_to = None;
-            self.published.store(Arc::new(self.current.clone()));
-            return;
+            if changed {
+                self.published.store(Arc::new(self.current.clone()));
+            }
+            return (0, changed);
+        };
+
+        let oldest = snapshot.oldest_line_id;
+        let mut evicted_any = false;
+
+        // If the ring was cleared or switched to a new device (`prev > newest`), reset completely.
+        let scan_start = match self.current.scanned_up_to {
+            Some(prev) if prev >= oldest && prev <= newest => LineId(prev.0.saturating_add(1)),
+            _ => {
+                if !self.current.matched_ids.is_empty() {
+                    self.current.matched_ids.clear();
+                    evicted_any = true;
+                }
+                oldest
+            }
         };
 
         // Prune evicted head IDs.
-        let oldest = snapshot.oldest_line_id;
         if !self.current.matched_ids.is_empty() {
             let cut = self.current.matched_ids.partition_point(|id| *id < oldest);
             if cut > 0 {
                 self.current.matched_ids.drain(0..cut);
+                evicted_any = true;
             }
         }
 
-        // Determine incremental scan range.
-        let scan_start = match self.current.scanned_up_to {
-            Some(prev) if prev >= oldest => LineId(prev.0.saturating_add(1)),
-            _ => oldest,
-        };
-
+        let mut newly_matched: u64 = 0;
         if scan_start <= newest && !self.compiled.is_empty() {
             let mut id_num = scan_start.0;
             while id_num <= newest.0 {
@@ -281,6 +299,7 @@ impl FilterEngine {
                 if let Some((text, _)) = snapshot.get_line(id) {
                     if self.compiled.is_match(text) {
                         self.current.matched_ids.push(id);
+                        newly_matched += 1;
                     }
                 }
                 id_num += 1;
@@ -288,7 +307,11 @@ impl FilterEngine {
         }
 
         self.current.scanned_up_to = Some(newest);
-        self.published.store(Arc::new(self.current.clone()));
+        let changed = newly_matched > 0 || evicted_any;
+        if changed {
+            self.published.store(Arc::new(self.current.clone()));
+        }
+        (newly_matched, changed)
     }
 }
 
@@ -400,5 +423,39 @@ mod tests {
         assert_eq!(idx.matched_ids.first(), Some(&LineId(30)));
         assert_eq!(idx.matched_ids.last(), Some(&LineId(120)));
         assert_eq!(idx.matched_ids.len(), 10);
+    }
+
+    #[test]
+    fn matched_only_ignores_non_matching_delta_and_recovers_after_ring_reset() {
+        let rules = default_rules();
+        let mut ring = ChunkedRingBuffer::new(100);
+        let mut engine = FilterEngine::new(1, &rules);
+
+        // Push 20 non-matching plain lines -> newly_matched must be 0.
+        let plain: Vec<String> = (0..20)
+            .map(|i| format!("plain line without keywords {i}"))
+            .collect();
+        let snap1 = ring.push_str_batch(&plain, 100);
+        let (matched1, changed1) = engine.update_incremental(&snap1);
+        assert_eq!(matched1, 0);
+        assert!(!changed1);
+        assert!(engine.load_index().matched_ids.is_empty());
+
+        // Push 3 matching ERROR lines -> newly_matched must be 3.
+        let errs = vec!["ERROR boom 1", "plain ignore", "ERROR boom 2", "ERROR boom 3"];
+        let snap2 = ring.push_str_batch(&errs, 200);
+        let (matched2, changed2) = engine.update_incremental(&snap2);
+        assert_eq!(matched2, 3);
+        assert!(changed2);
+        assert_eq!(engine.load_index().matched_ids.len(), 3);
+
+        // Simulate device switch (ring cleared and restarted from LineId 0) WITHOUT calling update on empty snap.
+        ring.clear();
+        let new_dev = vec!["ERROR after switch 1", "plain line", "ERROR after switch 2"];
+        let snap3 = ring.push_str_batch(&new_dev, 300);
+        let (matched3, changed3) = engine.update_incremental(&snap3);
+        assert_eq!(matched3, 2);
+        assert!(changed3);
+        assert_eq!(engine.load_index().matched_ids, vec![LineId(0), LineId(2)]);
     }
 }
