@@ -3,29 +3,30 @@ use crate::detail_drawer::render_detail_drawer;
 use crate::format::format_count;
 use crate::frame_adapter::request_next_frame;
 use crate::highlighter::ViewportHighlighter;
-use crate::scrollbar::{render_minimap_scrollbar, ScrollbarDragState};
+use crate::icons::{Icon, icon};
+use crate::scrollbar::{ScrollbarDragState, render_minimap_scrollbar};
 use crate::sidebar::render_sidebar;
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::{self, GLOW_CUTOFF_ALPHA, GLOW_PEAK_ALPHA, ROW_HEIGHT_PX};
 use crate::toolbar::render_toolbar;
 use gpui::{
-    div, point, prelude::*, px, uniform_list, Context, Entity, FocusHandle, FontWeight,
-    IntoElement, KeyDownEvent, Render, ScrollEvent, ScrollStrategy, Subscription, Task,
-    UniformListScrollHandle, Window,
+    Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render, ScrollEvent,
+    ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, div, point, prelude::*,
+    px, uniform_list,
+};
+use logstream_core::{
+    Action, ActiveView, AppConfig, AppState, ArchiveId, ArchiveMeta, DensityBucket,
+    FilterMode, HighlightRule, LineId, RainbowColorMode, ViewportAnchor, compute_glow_alpha,
+    compute_tail_slide_offset_px, reduce,
+};
+use logstream_engine::{
+    EngineEvent, RingSnapshot, SharedRuntime, VisibleLineSource,
+    compute_density_buckets, search_snapshot,
 };
 #[cfg(feature = "mock-device")]
 use logstream_core::DeviceId;
-use logstream_core::{
-    compute_glow_alpha, compute_tail_slide_offset_px, reduce, Action, ActiveView, AppConfig,
-    AppState, ArchiveId, ArchiveMeta, DensityBucket, FilterMode, HighlightRule, LineId,
-    RainbowColorMode, ViewportAnchor,
-};
 #[cfg(feature = "mock-device")]
 use logstream_engine::MockHighFreqProvider;
-use logstream_engine::{
-    compute_density_buckets, search_snapshot, EngineEvent, RingSnapshot, SharedRuntime,
-    VisibleLineSource,
-};
 use regex::Regex;
 use std::cell::RefCell;
 use std::ops::Range;
@@ -81,9 +82,8 @@ impl LogStreamView {
         let mut subscriptions = Vec::new();
 
         // Live regex validation + Enter to add rule
-        subscriptions.push(cx.subscribe(
-            &regex_input,
-            |this, inp, ev: &TextInputEvent, cx| match ev {
+        subscriptions.push(cx.subscribe(&regex_input, |this, inp, ev: &TextInputEvent, cx| {
+            match ev {
                 TextInputEvent::Changed(text) => {
                     let invalid = !text.trim().is_empty() && Regex::new(text.trim()).is_err();
                     inp.update(cx, |i, cx| i.set_invalid(invalid, cx));
@@ -97,74 +97,66 @@ impl LogStreamView {
                         i.set_invalid(false, cx);
                     });
                 }
-            },
-        ));
+            }
+        }));
 
         // Live search + Enter to jump to next match
-        subscriptions.push(
-            cx.subscribe(
-                &search_input,
-                |this, _inp, ev: &TextInputEvent, cx| match ev {
-                    TextInputEvent::Changed(query) => {
-                        this.run_search(query.clone(), cx);
-                    }
-                    TextInputEvent::Submit(_) => {
-                        this.jump_search(true, cx);
-                    }
-                    TextInputEvent::Cancel => {
-                        this.run_search(String::new(), cx);
-                    }
-                },
-            ),
-        );
+        subscriptions.push(cx.subscribe(&search_input, |this, _inp, ev: &TextInputEvent, cx| {
+            match ev {
+                TextInputEvent::Changed(query) => {
+                    this.run_search(query.clone(), cx);
+                }
+                TextInputEvent::Submit(_) => {
+                    this.jump_search(true, cx);
+                }
+                TextInputEvent::Cancel => {
+                    this.run_search(String::new(), cx);
+                }
+            }
+        }));
 
         // Custom external editor command persistence on Enter
-        subscriptions.push(
-            cx.subscribe(&editor_input, |this, _inp, ev: &TextInputEvent, cx| {
-                if let TextInputEvent::Submit(cmd) = ev {
-                    let trimmed = cmd.trim().to_string();
-                    let opt = if trimmed.is_empty() {
-                        None
+        subscriptions.push(cx.subscribe(&editor_input, |this, _inp, ev: &TextInputEvent, cx| {
+            if let TextInputEvent::Submit(cmd) = ev {
+                let trimmed = cmd.trim().to_string();
+                let opt = if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.clone())
+                };
+                this.dispatch(Action::SetExternalEditor(opt), cx);
+                this.dispatch(
+                    Action::NotifyStatus(if trimmed.is_empty() {
+                        "已恢复系统默认外部编辑器".into()
                     } else {
-                        Some(trimmed.clone())
-                    };
-                    this.dispatch(Action::SetExternalEditor(opt), cx);
-                    this.dispatch(
-                        Action::NotifyStatus(if trimmed.is_empty() {
-                            "已恢复系统默认外部编辑器".into()
-                        } else {
-                            format!("外部编辑器已设置为: {trimmed}")
-                        }),
-                        cx,
-                    );
-                }
-            }),
-        );
+                        format!("外部编辑器已设置为: {trimmed}")
+                    }),
+                    cx,
+                );
+            }
+        }));
 
         // Archive inline rename submit / cancel
-        subscriptions.push(
-            cx.subscribe(
-                &rename_input,
-                |this, _inp, ev: &TextInputEvent, cx| match ev {
-                    TextInputEvent::Submit(new_title) => {
-                        if let Some(aid) = this.renaming_archive_id.take() {
-                            this.dispatch(
-                                Action::RenameArchive {
-                                    archive_id: aid,
-                                    new_title: new_title.clone(),
-                                },
-                                cx,
-                            );
-                        }
+        subscriptions.push(cx.subscribe(&rename_input, |this, _inp, ev: &TextInputEvent, cx| {
+            match ev {
+                TextInputEvent::Submit(new_title) => {
+                    if let Some(aid) = this.renaming_archive_id.take() {
+                        this.dispatch(
+                            Action::RenameArchive {
+                                archive_id: aid,
+                                new_title: new_title.clone(),
+                            },
+                            cx,
+                        );
                     }
-                    TextInputEvent::Cancel => {
-                        this.renaming_archive_id = None;
-                        cx.notify();
-                    }
-                    TextInputEvent::Changed(_) => {}
-                },
-            ),
-        );
+                }
+                TextInputEvent::Cancel => {
+                    this.renaming_archive_id = None;
+                    cx.notify();
+                }
+                TextInputEvent::Changed(_) => {}
+            }
+        }));
 
         // Initial device discovery; only auto-select MockHighFreqProvider when compiled with `mock-device`.
         let devices = runtime.poll_devices();
@@ -196,20 +188,22 @@ impl LogStreamView {
         );
 
         let rt_poll = Arc::clone(&runtime);
-        let poll_task = cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(16))
-                .await;
-            let ring_update = rt_poll.take_ring_update();
-            let events = rt_poll.drain_events();
-            if ring_update.is_none() && events.is_empty() {
-                continue;
-            }
-            let updated = this.update(cx, |view, cx| {
-                view.apply_engine_events(ring_update, events, cx);
-            });
-            if updated.is_err() {
-                break;
+        let poll_task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+                let ring_update = rt_poll.take_ring_update();
+                let events = rt_poll.drain_events();
+                if ring_update.is_none() && events.is_empty() {
+                    continue;
+                }
+                let updated = this.update(cx, |view, cx| {
+                    view.apply_engine_events(ring_update, events, cx);
+                });
+                if updated.is_err() {
+                    break;
+                }
             }
         });
 
@@ -389,6 +383,8 @@ impl LogStreamView {
 
     /// Dispatches a pure domain `Action` through `logstream_core::reduce` and runs effects.
     pub fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
+        let prev_focused = self.state.focused_device.clone();
+        let prev_view = self.state.active_view.clone();
         let now_ms = self.runtime.now_ms();
         let (next_state, effects) = reduce(&self.state, action, now_ms);
         self.state = next_state;
@@ -409,6 +405,34 @@ impl LogStreamView {
                 &self.state.highlight_rules,
                 self.state.config.external_editor_command.as_deref(),
             );
+        }
+
+        let switched_device = prev_focused != self.state.focused_device;
+        if switched_device || prev_view != self.state.active_view {
+            // LineId spaces are per-device / per-archive, so invalidate styled span cache on switch.
+            self.highlighter.clear_cache();
+        }
+        if switched_device {
+            self.last_live_oldest = self.state.ring_oldest;
+            let snap = self.runtime.snapshot_handle().load_full();
+            self.density_buckets = compute_density_buckets(
+                &snap,
+                self.highlighter.compiled(),
+                MINIMAP_BUCKETS,
+            );
+            if let ViewportAnchor::Pinned { anchor, .. } = self.state.anchor {
+                let source = self.current_live_source();
+                let target_ix = match &source {
+                    VisibleLineSource::AllLines(s) => s.index_of(anchor),
+                    VisibleLineSource::Filtered { index, .. } => {
+                        index.matched_ids.binary_search(&anchor).ok()
+                    }
+                };
+                if let Some(ix) = target_ix {
+                    self.live_scroll_handle
+                        .scroll_to_item(ix, ScrollStrategy::Top);
+                }
+            }
         }
 
         cx.notify();
@@ -556,8 +580,7 @@ impl LogStreamView {
         let cmd_or_ctrl = ks.modifiers.control || ks.modifiers.platform;
 
         if cmd_or_ctrl && ks.key.eq_ignore_ascii_case("f") {
-            self.search_input
-                .update(cx, |inp, cx| inp.focus(window, cx));
+            self.search_input.update(cx, |inp, cx| inp.focus(window, cx));
             cx.notify();
         } else if cmd_or_ctrl && ks.key.eq_ignore_ascii_case("k") {
             self.dispatch(Action::ClearBuffer, cx);
@@ -592,11 +615,10 @@ impl LogStreamView {
                     cx,
                 );
             }
-        } else if dy < -0.5
-            && matches!(self.state.anchor, ViewportAnchor::Pinned { .. })
-            && self.last_visible_range.end >= source.len().saturating_sub(1)
-        {
-            self.dispatch(Action::UserScrolledToBottom, cx);
+        } else if dy < -0.5 && matches!(self.state.anchor, ViewportAnchor::Pinned { .. }) {
+            if self.last_visible_range.end >= source.len().saturating_sub(1) {
+                self.dispatch(Action::UserScrolledToBottom, cx);
+            }
         }
     }
 
@@ -615,8 +637,8 @@ impl LogStreamView {
                 self.dispatch(Action::UserScrolledToBottom, cx);
             }
         } else {
-            let top_ix =
-                ((scroll_top / ROW_HEIGHT_PX).floor() as usize).min(source.len().saturating_sub(1));
+            let top_ix = ((scroll_top / ROW_HEIGHT_PX).floor() as usize)
+                .min(source.len().saturating_sub(1));
             if let Some(anchor_line) = source.line_id_at(top_ix) {
                 self.dispatch(
                     Action::UserScrolledUp {
@@ -683,90 +705,99 @@ impl LogStreamView {
                 this.handle_live_scroll_wheel(ev, cx);
             }))
             .child(
-                div().size_full().pr(px(14.0)).pt(px(tail_slide_px)).child(
-                    uniform_list(
-                        "live-log-uniform-list",
-                        total_len,
-                        cx.processor(move |this, range: Range<usize>, window, cx| {
-                            this.last_visible_range = range.clone();
-                            let mut any_visible_line_glowing = tail_slide_px > 0.1;
-                            let mut items = Vec::with_capacity(range.len());
-
-                            let range_start = range.start;
-                            for ix in range {
-                                let slot = ix.saturating_sub(range_start);
-                                if let Some((line_id, text, arrived_at_ms)) =
-                                    source_for_list.get_visible(ix)
-                                {
-                                    let glow_alpha =
-                                        compute_glow_alpha(arrived_at_ms, now_ms, GLOW_PEAK_ALPHA);
-                                    if glow_alpha > GLOW_CUTOFF_ALPHA {
-                                        any_visible_line_glowing = true;
-                                    }
-                                    let is_selected = selected_line == Some(line_id);
-                                    let styled = this.highlighter.build_styled_text(line_id, text);
-
-                                    let row_bg = if is_selected {
-                                        theme::bg_row_selected()
-                                    } else if glow_alpha > GLOW_CUTOFF_ALPHA {
-                                        theme::glow_overlay(glow_alpha)
-                                    } else {
-                                        theme::bg_app()
-                                    };
-
-                                    items.push(
-                                        div()
-                                            .id(("log-row", slot))
-                                            .h(px(ROW_HEIGHT_PX))
-                                            .w_full()
-                                            .flex()
-                                            .items_center()
-                                            .px_2()
-                                            .gap_2()
-                                            .bg(row_bg)
-                                            .hover(|s| s.bg(theme::bg_row_hover()))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                let next_sel =
-                                                    if this.state.selected_line == Some(line_id) {
-                                                        None
-                                                    } else {
-                                                        Some(line_id)
-                                                    };
-                                                this.dispatch(Action::SelectLine(next_sel), cx);
-                                            }))
-                                            .child(
-                                                div()
-                                                    .w(px(64.0))
-                                                    .flex_shrink_0()
-                                                    .text_right()
-                                                    .text_size(px(11.0))
-                                                    .text_color(theme::text_muted())
-                                                    .child(format!("{:>7}", line_id.as_u64())),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .whitespace_nowrap()
-                                                    .overflow_hidden()
-                                                    .text_size(px(12.0))
-                                                    .text_color(theme::text_primary())
-                                                    .child(styled),
-                                            ),
-                                    );
-                                }
-                            }
-
-                            if any_visible_line_glowing {
-                                request_next_frame(window);
-                            }
-
-                            items
-                        }),
-                    )
+                div()
                     .size_full()
-                    .track_scroll(&self.live_scroll_handle),
-                ),
+                    .pr(px(14.0))
+                    .pt(px(tail_slide_px))
+                    .child(
+                        uniform_list(
+                            "live-log-uniform-list",
+                            total_len,
+                            cx.processor(move |this, range: Range<usize>, window, cx| {
+                                this.last_visible_range = range.clone();
+                                let mut any_visible_line_glowing = tail_slide_px > 0.1;
+                                let mut items = Vec::with_capacity(range.len());
+
+                                let range_start = range.start;
+                                for ix in range {
+                                    let slot = ix.saturating_sub(range_start);
+                                    if let Some((line_id, text, arrived_at_ms)) =
+                                        source_for_list.get_visible(ix)
+                                    {
+                                        let glow_alpha = compute_glow_alpha(
+                                            arrived_at_ms,
+                                            now_ms,
+                                            GLOW_PEAK_ALPHA,
+                                        );
+                                        if glow_alpha > GLOW_CUTOFF_ALPHA {
+                                            any_visible_line_glowing = true;
+                                        }
+                                        let is_selected = selected_line == Some(line_id);
+                                        let styled =
+                                            this.highlighter.build_styled_text(line_id, text);
+
+                                        let row_bg = if is_selected {
+                                            theme::bg_row_selected()
+                                        } else if glow_alpha > GLOW_CUTOFF_ALPHA {
+                                            theme::glow_overlay(glow_alpha)
+                                        } else {
+                                            theme::bg_app()
+                                        };
+
+                                        items.push(
+                                            div()
+                                                .id(("log-row", slot))
+                                                .h(px(ROW_HEIGHT_PX))
+                                                .w_full()
+                                                .flex()
+                                                .items_center()
+                                                .px_2()
+                                                .gap_2()
+                                                .bg(row_bg)
+                                                .hover(|s| s.bg(theme::bg_row_hover()))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    let next_sel =
+                                                        if this.state.selected_line == Some(line_id)
+                                                        {
+                                                            None
+                                                        } else {
+                                                            Some(line_id)
+                                                        };
+                                                    this.dispatch(Action::SelectLine(next_sel), cx);
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .w(px(64.0))
+                                                        .flex_shrink_0()
+                                                        .text_right()
+                                                        .text_size(px(11.0))
+                                                        .text_color(theme::text_muted())
+                                                        .child(format!("{:>7}", line_id.as_u64())),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .whitespace_nowrap()
+                                                        .overflow_hidden()
+                                                        .text_size(px(12.0))
+                                                        .text_color(theme::text_primary())
+                                                        .child(styled),
+                                                ),
+                                        );
+                                    }
+                                }
+
+                                if any_visible_line_glowing {
+                                    request_next_frame(window);
+                                }
+
+                                items
+                            }),
+                        )
+                        .size_full()
+                        .track_scroll(&self.live_scroll_handle),
+                    ),
             )
             .child(scrollbar)
             .when(total_len == 0, |el| {
@@ -777,6 +808,8 @@ impl LogStreamView {
                     )
                 } else if self.state.capture.active_device_id().is_some() {
                     "正在等待设备日志流入...".to_string()
+                } else if self.state.focused_device.is_some() {
+                    "该设备已停止采集且缓冲为空，点击左侧设备可重新开始采集".to_string()
                 } else {
                     "请在左侧选择一个在线设备开始采集日志".to_string()
                 };
@@ -812,17 +845,18 @@ impl LogStreamView {
                                 .bg(theme::accent_blue())
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
                                 .text_color(theme::text_primary())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.dispatch(Action::UserScrolledToBottom, cx);
                                 }))
+                                .child(icon(Icon::ArrowDown, 12.0, theme::text_primary()))
                                 .child(if unseen > 0 {
-                                    format!(
-                                        "↓ {} 条新日志 · 回到最新",
-                                        format_count(unseen as usize)
-                                    )
+                                    format!("{} 条新日志 · 回到最新", format_count(unseen as usize))
                                 } else {
-                                    "↓ 已锁定回看 · 回到最新".to_string()
+                                    "已锁定回看 · 回到最新".to_string()
                                 }),
                         ),
                 )
@@ -902,12 +936,17 @@ impl Render for LogStreamView {
                         .child(
                             div()
                                 .id("dismiss-toast")
+                                .p_0p5()
+                                .rounded_sm()
                                 .cursor_pointer()
-                                .text_color(theme::text_muted())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .hover(|s| s.bg(theme::border_strong()))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.dispatch(Action::ClearStatusNotice, cx);
                                 }))
-                                .child("✕"),
+                                .child(icon(Icon::Close, 12.0, theme::text_muted())),
                         ),
                 )
             })
@@ -927,7 +966,11 @@ mod tests {
     ) {
         let dir = tempdir().unwrap();
         let cfg = AppConfig::default();
-        let runtime = EngineRuntime::new(dir.path().join("data"), dir.path().join("tmp"), &cfg);
+        let runtime = EngineRuntime::new(
+            dir.path().join("data"),
+            dir.path().join("tmp"),
+            &cfg,
+        );
         #[cfg(feature = "mock-device")]
         runtime.mock_controls.set_paused(true);
 

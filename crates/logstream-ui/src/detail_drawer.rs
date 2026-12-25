@@ -1,6 +1,7 @@
 use crate::app_view::LogStreamView;
+use crate::icons::{Icon, icon};
 use crate::theme;
-use gpui::{div, prelude::*, px, ClipboardItem, Context, FontWeight, IntoElement};
+use gpui::{ClipboardItem, Context, FontWeight, IntoElement, div, prelude::*, px};
 use logstream_core::{Action, LineId};
 use logstream_engine::RingSnapshot;
 use std::sync::Arc;
@@ -63,11 +64,7 @@ pub fn render_detail_drawer(
                                 div()
                                     .text_xs()
                                     .text_color(theme::text_muted())
-                                    .child(format!(
-                                        "到达: {} ms · {} B",
-                                        arrived_at_ms,
-                                        text.len()
-                                    )),
+                                    .child(format!("到达: {} ms · {} B", arrived_at_ms, text.len())),
                             )
                             .children(matched_rules.into_iter().map(|rname| {
                                 div()
@@ -96,17 +93,19 @@ pub fn render_detail_drawer(
                                     .bg(theme::bg_elevated())
                                     .text_color(theme::text_primary())
                                     .hover(|s| s.bg(theme::border_strong()))
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.write_to_clipboard(ClipboardItem::new_string(
                                             raw_owned.clone(),
                                         ));
                                         this.dispatch(
-                                            Action::NotifyStatus(
-                                                "已复制完整日志原文到剪贴板".into(),
-                                            ),
+                                            Action::NotifyStatus("已复制完整日志原文到剪贴板".into()),
                                             cx,
                                         );
                                     }))
+                                    .child(icon(Icon::Copy, 12.0, theme::text_primary()))
                                     .child("复制原文"),
                             )
                             .child(
@@ -119,10 +118,14 @@ pub fn render_detail_drawer(
                                     .text_xs()
                                     .text_color(theme::text_muted())
                                     .hover(|s| s.text_color(theme::text_primary()))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .hover(|s| s.bg(theme::bg_elevated()))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.dispatch(Action::SelectLine(None), cx);
                                     }))
-                                    .child("✕"),
+                                    .child(icon(Icon::Close, 13.0, theme::text_muted())),
                             ),
                     ),
             )

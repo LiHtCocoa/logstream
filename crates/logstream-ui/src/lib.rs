@@ -4,6 +4,7 @@ pub mod detail_drawer;
 pub mod format;
 pub mod frame_adapter;
 pub mod highlighter;
+pub mod icons;
 pub mod scrollbar;
 pub mod sidebar;
 pub mod text_input;

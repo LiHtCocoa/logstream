@@ -1,18 +1,20 @@
 use crate::app_view::LogStreamView;
 use crate::format::{format_bytes, format_count, format_duration_ms};
+use crate::icons::{Icon, icon};
 use crate::theme;
-use gpui::{div, prelude::*, px, Context, FontWeight, IntoElement};
+use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px};
 use logstream_core::{Action, ActiveView, CaptureMode, CaptureSession};
 #[cfg(feature = "mock-device")]
 use logstream_engine::MockHighFreqProvider;
 
-/// Renders the collapsible left sidebar: navigation, online devices (Mock/Process/ADB/HDC/Serial),
-/// mock rate controls, recording & slice controls, and custom external editor input.
+/// Renders the collapsible left sidebar: navigation, online devices (Mock/Process/ADB/HDC/Serial)
+/// with per-device session status & stop controls, mock rate controls, recording & slice controls,
+/// and custom external editor input.
 pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> impl IntoElement {
     let state = view.state();
     let active_view = state.active_view.clone();
     let archive_count = state.archives.len();
-    let active_device_id = state.capture.active_device_id().cloned();
+    let focused_device = state.focused_device.clone();
     let is_recording = state.capture.is_recording();
     let current_editor = state
         .config
@@ -38,8 +40,11 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
         _ => None,
     };
 
+    let live_active = matches!(active_view, ActiveView::LiveStream);
+    let archive_active = !live_active;
+
     div()
-        .w(px(236.0))
+        .w(px(244.0))
         .h_full()
         .flex_shrink_0()
         .flex()
@@ -72,17 +77,17 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                 .child(
                     div()
                         .id("collapse-sidebar")
-                        .px_1p5()
-                        .py_0p5()
+                        .p_1()
                         .rounded_sm()
                         .cursor_pointer()
-                        .text_xs()
-                        .text_color(theme::text_muted())
-                        .hover(|s| s.bg(theme::bg_elevated()).text_color(theme::text_primary()))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(|s| s.bg(theme::bg_elevated()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.dispatch(Action::ToggleSidebar, cx);
                         }))
-                        .child("«"),
+                        .child(icon(Icon::PanelLeftClose, 14.0, theme::text_muted())),
                 ),
         )
         // Navigation tabs
@@ -98,14 +103,17 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                         .py_1p5()
                         .rounded_md()
                         .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .gap_2()
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .bg(if matches!(active_view, ActiveView::LiveStream) {
+                        .bg(if live_active {
                             theme::bg_elevated()
                         } else {
                             theme::bg_sidebar()
                         })
-                        .text_color(if matches!(active_view, ActiveView::LiveStream) {
+                        .text_color(if live_active {
                             theme::text_primary()
                         } else {
                             theme::text_secondary()
@@ -114,7 +122,16 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.dispatch(Action::Navigate(ActiveView::LiveStream), cx);
                         }))
-                        .child("● 实时日志流"),
+                        .child(icon(
+                            Icon::Activity,
+                            13.0,
+                            if live_active {
+                                theme::accent_blue()
+                            } else {
+                                theme::text_muted()
+                            },
+                        ))
+                        .child("实时日志流"),
                 )
                 .child(
                     div()
@@ -128,12 +145,12 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                         .justify_between()
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .bg(if !matches!(active_view, ActiveView::LiveStream) {
+                        .bg(if archive_active {
                             theme::bg_elevated()
                         } else {
                             theme::bg_sidebar()
                         })
-                        .text_color(if !matches!(active_view, ActiveView::LiveStream) {
+                        .text_color(if archive_active {
                             theme::text_primary()
                         } else {
                             theme::text_secondary()
@@ -142,7 +159,22 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.dispatch(Action::Navigate(ActiveView::ArchiveLibrary), cx);
                         }))
-                        .child("▤ 归档库")
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(icon(
+                                    Icon::Archive,
+                                    13.0,
+                                    if archive_active {
+                                        theme::accent_blue()
+                                    } else {
+                                        theme::text_muted()
+                                    },
+                                ))
+                                .child("归档库"),
+                        )
                         .child(
                             div()
                                 .px_1p5()
@@ -153,7 +185,7 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                         ),
                 ),
         )
-        // Online devices list
+        // Online devices list (per-device independent sessions)
         .child(
             div()
                 .flex()
@@ -169,27 +201,51 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text_muted())
-                                .child("在线设备 (Mock/Proc/ADB/HDC/串口)"),
+                                .child("设备会话 (ADB/HDC/串口)"),
                         )
                         .child(
                             div()
                                 .id("refresh-devices")
-                                .px_1()
+                                .px_1p5()
+                                .py_0p5()
                                 .rounded_sm()
                                 .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap_1()
                                 .text_xs()
                                 .text_color(theme::text_muted())
-                                .hover(|s| s.text_color(theme::text_primary()))
+                                .hover(|s| {
+                                    s.bg(theme::bg_elevated()).text_color(theme::text_primary())
+                                })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     let list = this.runtime().poll_devices();
                                     this.dispatch(Action::DevicesUpdated(list), cx);
                                 }))
+                                .child(icon(Icon::Refresh, 11.0, theme::text_muted()))
                                 .child("刷新"),
                         ),
                 )
                 .children(state.devices.iter().enumerate().map(|(ix, dev)| {
-                    let is_selected = active_device_id.as_ref() == Some(&dev.id);
+                    let is_focused = focused_device.as_ref() == Some(&dev.id);
+                    let is_capturing = state.is_device_capturing(&dev.id);
+                    let is_dev_recording = state.is_device_recording(&dev.id);
+                    let buffered = view.runtime().device_buffered_lines(&dev.id);
                     let dev_id = dev.id.clone();
+                    let stop_dev_id = dev.id.clone();
+
+                    let status_dot_color = if is_dev_recording {
+                        theme::accent_red()
+                    } else if is_capturing {
+                        theme::accent_green()
+                    } else if buffered > 0 {
+                        theme::accent_amber()
+                    } else if dev.online {
+                        theme::text_secondary()
+                    } else {
+                        theme::text_muted()
+                    };
+
                     div()
                         .id(("device-row", ix))
                         .px_2()
@@ -200,13 +256,13 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                         .items_center()
                         .justify_between()
                         .gap_1()
-                        .bg(if is_selected {
+                        .bg(if is_focused {
                             theme::bg_row_selected()
                         } else {
                             theme::bg_surface()
                         })
                         .border_1()
-                        .border_color(if is_selected {
+                        .border_color(if is_focused {
                             theme::accent_blue()
                         } else {
                             theme::border_subtle()
@@ -217,15 +273,15 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                         }))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .flex()
                                 .items_center()
                                 .gap_1p5()
                                 .overflow_hidden()
-                                .child(div().size(px(6.0)).rounded_full().bg(if dev.online {
-                                    theme::accent_green()
-                                } else {
-                                    theme::text_muted()
-                                }))
+                                .child(div().size(px(6.0)).flex_shrink_0().rounded_full().bg(
+                                    status_dot_color,
+                                ))
                                 .child(
                                     div()
                                         .text_xs()
@@ -236,12 +292,53 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                         )
                         .child(
                             div()
-                                .px_1()
-                                .rounded_sm()
-                                .bg(theme::bg_app())
-                                .text_size(px(10.0))
-                                .text_color(theme::text_muted())
-                                .child(dev.transport.label()),
+                                .flex()
+                                .items_center()
+                                .flex_shrink_0()
+                                .gap_1()
+                                .when(buffered > 0, |el| {
+                                    el.child(
+                                        div()
+                                            .px_1()
+                                            .rounded_sm()
+                                            .bg(theme::bg_elevated())
+                                            .text_size(px(10.0))
+                                            .text_color(theme::text_secondary())
+                                            .child(format_count(buffered)),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .px_1()
+                                        .rounded_sm()
+                                        .bg(theme::bg_app())
+                                        .text_size(px(10.0))
+                                        .text_color(theme::text_muted())
+                                        .child(dev.transport.label()),
+                                )
+                                .when(is_capturing, |el| {
+                                    el.child(
+                                        div()
+                                            .id(("stop-device", ix))
+                                            .w(px(18.0))
+                                            .h(px(18.0))
+                                            .rounded_sm()
+                                            .cursor_pointer()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .bg(theme::bg_app())
+                                            .hover(|s| s.bg(theme::border_strong()))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.dispatch(
+                                                    Action::StopDeviceCapture(stop_dev_id.clone()),
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(icon(Icon::Stop, 9.0, theme::accent_red())),
+                                    )
+                                }),
                         )
                 })),
         )
@@ -275,7 +372,10 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                         .px_2()
                         .rounded_md()
                         .cursor_pointer()
-                        .text_center()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap_1p5()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .bg(if is_recording {
@@ -291,10 +391,19 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                                 this.dispatch(Action::StartRecording, cx);
                             }
                         }))
+                        .child(icon(
+                            if is_recording {
+                                Icon::Stop
+                            } else {
+                                Icon::Record
+                            },
+                            12.0,
+                            theme::text_primary(),
+                        ))
                         .child(if is_recording {
-                            "■ 停止全量录制"
+                            "停止全量录制"
                         } else {
-                            "● 开始全量录制"
+                            "开始全量录制"
                         }),
                 )
                 .when_some(rec_info, |el, (dur_ms, lines, comp_bytes)| {
@@ -320,7 +429,10 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                         .px_2()
                         .rounded_md()
                         .cursor_pointer()
-                        .text_center()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap_1p5()
                         .text_xs()
                         .bg(theme::bg_elevated())
                         .border_1()
@@ -330,6 +442,7 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.dispatch(Action::SavePreviewSlice, cx);
                         }))
+                        .child(icon(Icon::Save, 12.0, theme::text_secondary()))
                         .child("保存当前 5 万行切片"),
                 ),
         )
@@ -350,46 +463,44 @@ pub fn render_sidebar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                         .child("外部编辑器命令 (Enter 保存)"),
                 )
                 .child(view.editor_input().clone())
-                .child(
-                    div().flex().flex_wrap().gap_1().children(
-                        [("", "系统默认"), ("code", "VS Code"), ("zed", "Zed")]
-                            .into_iter()
-                            .enumerate()
-                            .map(|(ix, (cmd, label))| {
-                                let active = current_editor == cmd;
-                                let cmd_owned = cmd.to_string();
-                                div()
-                                    .id(("editor-opt", ix))
-                                    .px_1p5()
-                                    .py_0p5()
-                                    .rounded_sm()
-                                    .cursor_pointer()
-                                    .text_size(px(11.0))
-                                    .bg(if active {
-                                        theme::bg_row_selected()
+                .child(div().flex().flex_wrap().gap_1().children(
+                    [("", "系统默认"), ("code", "VS Code"), ("zed", "Zed")]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(ix, (cmd, label))| {
+                            let active = current_editor == cmd;
+                            let cmd_owned = cmd.to_string();
+                            div()
+                                .id(("editor-opt", ix))
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .text_size(px(11.0))
+                                .bg(if active {
+                                    theme::bg_row_selected()
+                                } else {
+                                    theme::bg_surface()
+                                })
+                                .text_color(if active {
+                                    theme::text_primary()
+                                } else {
+                                    theme::text_secondary()
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let opt = if cmd_owned.is_empty() {
+                                        None
                                     } else {
-                                        theme::bg_surface()
-                                    })
-                                    .text_color(if active {
-                                        theme::text_primary()
-                                    } else {
-                                        theme::text_secondary()
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let opt = if cmd_owned.is_empty() {
-                                            None
-                                        } else {
-                                            Some(cmd_owned.clone())
-                                        };
-                                        this.editor_input().update(cx, |inp, cx| {
-                                            inp.set_value(cmd_owned.clone(), cx);
-                                        });
-                                        this.dispatch(Action::SetExternalEditor(opt), cx);
-                                    }))
-                                    .child(label)
-                            }),
-                    ),
-                ),
+                                        Some(cmd_owned.clone())
+                                    };
+                                    this.editor_input().update(cx, |inp, cx| {
+                                        inp.set_value(cmd_owned.clone(), cx);
+                                    });
+                                    this.dispatch(Action::SetExternalEditor(opt), cx);
+                                }))
+                                .child(label)
+                        }),
+                )),
         )
 }
 
@@ -398,13 +509,13 @@ fn render_mock_controls(
     view: &LogStreamView,
     cx: &mut Context<LogStreamView>,
 ) -> Option<impl IntoElement> {
-    let is_mock_active = view
+    let is_mock_focused = view
         .state()
-        .capture
-        .active_device_id()
+        .focused_device
+        .as_ref()
         .map(|d| d.0 == MockHighFreqProvider::DEVICE_ID)
         .unwrap_or(false);
-    if !is_mock_active {
+    if !is_mock_focused {
         return None;
     }
     let mock_rate = view.runtime().mock_controls.rate();
@@ -427,35 +538,39 @@ fn render_mock_controls(
                     .text_color(theme::text_secondary())
                     .child("模拟源速率控制"),
             )
-            .child(div().flex().flex_wrap().gap_1().children(
-                [100u64, 5_000, 20_000, 50_000].into_iter().map(|rate| {
-                    let label = if rate >= 1000 {
-                        format!("{}k/s", rate / 1000)
-                    } else {
-                        format!("{rate}/s")
-                    };
-                    let selected = mock_rate == rate && !mock_paused;
-                    div()
-                        .id(("mock-rate", rate as usize))
-                        .px_1p5()
-                        .py_0p5()
-                        .rounded_sm()
-                        .cursor_pointer()
-                        .text_size(px(11.0))
-                        .bg(if selected {
-                            theme::accent_blue()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children([100u64, 5_000, 20_000, 50_000].into_iter().map(|rate| {
+                        let label = if rate >= 1000 {
+                            format!("{}k/s", rate / 1000)
                         } else {
-                            theme::bg_elevated()
-                        })
-                        .text_color(theme::text_primary())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.runtime().mock_controls.set_paused(false);
-                            this.runtime().mock_controls.set_rate(rate);
-                            cx.notify();
-                        }))
-                        .child(label)
-                }),
-            ))
+                            format!("{rate}/s")
+                        };
+                        let selected = mock_rate == rate && !mock_paused;
+                        div()
+                            .id(("mock-rate", rate as usize))
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_size(px(11.0))
+                            .bg(if selected {
+                                theme::accent_blue()
+                            } else {
+                                theme::bg_elevated()
+                            })
+                            .text_color(theme::text_primary())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.runtime().mock_controls.set_paused(false);
+                                this.runtime().mock_controls.set_rate(rate);
+                                cx.notify();
+                            }))
+                            .child(label)
+                    })),
+            )
             .child(
                 div()
                     .flex()
@@ -484,11 +599,7 @@ fn render_mock_controls(
                                 this.runtime().mock_controls.set_paused(next);
                                 cx.notify();
                             }))
-                            .child(if mock_paused {
-                                "继续注入"
-                            } else {
-                                "暂停注入"
-                            }),
+                            .child(if mock_paused { "继续注入" } else { "暂停注入" }),
                     )
                     .child(
                         div()
