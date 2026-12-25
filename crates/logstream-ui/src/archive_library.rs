@@ -1,10 +1,11 @@
 use crate::app_view::LogStreamView;
 use crate::detail_drawer::render_detail_drawer;
 use crate::format::{format_bytes, format_count, format_duration_ms};
+use crate::icons::{Icon, icon};
 use crate::theme::{self, ROW_HEIGHT_PX};
 use gpui::{
-    div, prelude::*, px, uniform_list, ClipboardItem, Context, FontWeight, Hsla, IntoElement,
-    Render, Window,
+    ClipboardItem, Context, FontWeight, Hsla, IntoElement, Render, Window, div, prelude::*, px,
+    uniform_list,
 };
 use logstream_core::{Action, ActiveView, ArchiveFilter, ArchiveKind, ArchiveMeta};
 use std::ops::Range;
@@ -38,7 +39,7 @@ impl Render for IconTooltip {
 
 fn icon_btn(
     id: (&'static str, usize),
-    icon: &'static str,
+    kind: Icon,
     tip: &'static str,
     fg: Hsla,
     hover_bg: Hsla,
@@ -52,14 +53,12 @@ fn icon_btn(
         .flex()
         .items_center()
         .justify_center()
-        .text_sm()
         .bg(theme::bg_elevated())
         .border_1()
         .border_color(theme::border_subtle())
-        .text_color(fg)
         .hover(move |s| s.bg(hover_bg))
         .tooltip(move |_window, cx| cx.new(|_| IconTooltip::new(tip)).into())
-        .child(icon)
+        .child(icon(kind, 14.0, fg))
 }
 
 /// Renders the Archive Library page with filter tabs, clickable inline rename,
@@ -153,10 +152,15 @@ pub fn render_archive_library(
                         .border_1()
                         .border_color(theme::border_subtle())
                         .text_color(theme::text_primary())
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .hover(|s| s.bg(theme::bg_elevated()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.dispatch(Action::Navigate(ActiveView::ArchiveLibrary), cx);
                         }))
-                        .child("↻ 刷新归档列表"),
+                        .child(icon(Icon::Refresh, 12.0, theme::text_secondary()))
+                        .child("刷新归档列表"),
                 ),
         )
         .child(if filtered.is_empty() {
@@ -167,9 +171,7 @@ pub fn render_archive_library(
                 .justify_center()
                 .text_sm()
                 .text_color(theme::text_muted())
-                .child(
-                    "暂无归档文件。请在“实时日志流”中点击“开始全量录制”或“保存当前 5 万行切片”。",
-                )
+                .child("暂无归档文件。请在“实时日志流”中点击“开始全量录制”或“保存当前 5 万行切片”。")
                 .into_any_element()
         } else {
             div()
@@ -298,98 +300,85 @@ pub fn render_archive_library(
                                 .child(
                                     icon_btn(
                                         ("copy-path", ix),
-                                        "📋",
+                                        Icon::Copy,
                                         "复制文件路径",
                                         theme::text_primary(),
                                         theme::border_strong(),
                                     )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                archive_path_str.clone(),
-                                            ));
-                                            this.dispatch(
-                                                Action::NotifyStatus(format!(
-                                                    "已复制文件路径: {archive_path_str}"
-                                                )),
-                                                cx,
-                                            );
-                                        },
-                                    )),
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            archive_path_str.clone(),
+                                        ));
+                                        this.dispatch(
+                                            Action::NotifyStatus(format!(
+                                                "已复制文件路径: {archive_path_str}"
+                                            )),
+                                            cx,
+                                        );
+                                    })),
                                 )
                                 // 2. 应用内查看
                                 .child(
                                     icon_btn(
                                         ("open-in-app", ix),
-                                        "👁",
+                                        Icon::Eye,
                                         "应用内查看",
                                         theme::accent_blue(),
                                         theme::border_strong(),
                                     )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.dispatch(
-                                                Action::Navigate(ActiveView::ArchiveViewer {
-                                                    archive_id: id_view.clone(),
-                                                }),
-                                                cx,
-                                            );
-                                        },
-                                    )),
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.dispatch(
+                                            Action::Navigate(ActiveView::ArchiveViewer {
+                                                archive_id: id_view.clone(),
+                                            }),
+                                            cx,
+                                        );
+                                    })),
                                 )
                                 // 3. 外部编辑器打开
                                 .child(
                                     icon_btn(
                                         ("open-external", ix),
-                                        "↗",
+                                        Icon::ExternalLink,
                                         "外部编辑器打开",
                                         theme::text_primary(),
                                         theme::border_strong(),
                                     )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.dispatch(
-                                                Action::OpenArchiveExternal(id_ext.clone()),
-                                                cx,
-                                            );
-                                        },
-                                    )),
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.dispatch(
+                                            Action::OpenArchiveExternal(id_ext.clone()),
+                                            cx,
+                                        );
+                                    })),
                                 )
                                 // 4. 打开文件夹
                                 .child(
                                     icon_btn(
                                         ("reveal-folder", ix),
-                                        "📂",
+                                        Icon::FolderOpen,
                                         "打开所在文件夹",
                                         theme::accent_amber(),
                                         theme::border_strong(),
                                     )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.dispatch(
-                                                Action::RevealArchiveFolder(id_folder.clone()),
-                                                cx,
-                                            );
-                                        },
-                                    )),
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.dispatch(
+                                            Action::RevealArchiveFolder(id_folder.clone()),
+                                            cx,
+                                        );
+                                    })),
                                 )
                                 // 5. 删除
                                 .child(
                                     icon_btn(
                                         ("delete-archive", ix),
-                                        "🗑",
+                                        Icon::Trash,
                                         "删除归档",
                                         theme::accent_red(),
                                         theme::bg_app(),
                                     )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.dispatch(
-                                                Action::DeleteArchive(id_del.clone()),
-                                                cx,
-                                            );
-                                        },
-                                    )),
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.dispatch(Action::DeleteArchive(id_del.clone()), cx);
+                                    })),
                                 ),
                         )
                 }))
@@ -432,25 +421,27 @@ pub fn render_archive_viewer(
                         .text_xs()
                         .bg(theme::bg_elevated())
                         .text_color(theme::text_primary())
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .hover(|s| s.bg(theme::border_strong()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.dispatch(Action::Navigate(ActiveView::ArchiveLibrary), cx);
                         }))
-                        .child("← 返回归档库"),
+                        .child(icon(Icon::ArrowLeft, 12.0, theme::text_primary()))
+                        .child("返回归档库"),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(theme::text_primary())
-                        .child(match &meta {
-                            Some(m) => format!(
-                                "{} · {} 行 · 压缩率 {:.1}x",
-                                m.display_title(),
-                                format_count(m.line_count as usize),
-                                m.compression_ratio()
-                            ),
-                            None => "正在流式解压归档...".to_string(),
-                        }),
-                ),
+                .child(div().text_xs().text_color(theme::text_primary()).child(
+                    match &meta {
+                        Some(m) => format!(
+                            "{} · {} 行 · 压缩率 {:.1}x",
+                            m.display_title(),
+                            format_count(m.line_count as usize),
+                            m.compression_ratio()
+                        ),
+                        None => "正在流式解压归档...".to_string(),
+                    },
+                )),
         )
         .when_some(meta.clone(), |el, m| {
             let id_ext = m.id.clone();
@@ -464,9 +455,13 @@ pub fn render_archive_viewer(
                     .text_xs()
                     .bg(theme::accent_blue())
                     .text_color(theme::text_primary())
+                    .flex()
+                    .items_center()
+                    .gap_1()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.dispatch(Action::OpenArchiveExternal(id_ext.clone()), cx);
                     }))
+                    .child(icon(Icon::ExternalLink, 12.0, theme::text_primary()))
                     .child("外部编辑器打开原文"),
             )
         });
@@ -510,13 +505,12 @@ pub fn render_archive_viewer(
                                             .hover(|s| s.bg(theme::bg_row_hover()))
                                             .cursor_pointer()
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                let next_sel = if this.state().selected_line
-                                                    == Some(line_id)
-                                                {
-                                                    None
-                                                } else {
-                                                    Some(line_id)
-                                                };
+                                                let next_sel =
+                                                    if this.state().selected_line == Some(line_id) {
+                                                        None
+                                                    } else {
+                                                        Some(line_id)
+                                                    };
                                                 this.dispatch(Action::SelectLine(next_sel), cx);
                                             }))
                                             .child(

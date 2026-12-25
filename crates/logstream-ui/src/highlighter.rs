@@ -36,6 +36,11 @@ impl ViewportHighlighter {
         }
     }
 
+    /// Clears the per-line highlight cache (must be called when switching devices or archive views).
+    pub fn clear_cache(&mut self) {
+        self.cache.clear();
+    }
+
     pub fn compiled(&self) -> &CompiledRuleSet {
         &self.compiled
     }

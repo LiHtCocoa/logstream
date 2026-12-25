@@ -1,7 +1,8 @@
 use crate::app_view::LogStreamView;
 use crate::format::{format_count, format_rate};
+use crate::icons::{Icon, icon};
 use crate::theme;
-use gpui::{div, prelude::*, px, Context, IntoElement};
+use gpui::{Context, IntoElement, div, prelude::*, px};
 use logstream_core::{Action, FilterMode, RainbowColorMode};
 
 /// Renders the two-row compact toolbar:
@@ -62,10 +63,14 @@ pub fn render_toolbar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                                     .text_xs()
                                     .bg(theme::bg_surface())
                                     .text_color(theme::text_primary())
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .hover(|s| s.bg(theme::bg_elevated()))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.dispatch(Action::ToggleSidebar, cx);
                                     }))
-                                    .child("»"),
+                                    .child(icon(Icon::PanelLeftOpen, 14.0, theme::text_primary())),
                             )
                         })
                         .children(state.highlight_rules.iter().enumerate().map(|(ix, rule)| {
@@ -115,13 +120,16 @@ pub fn render_toolbar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                                         .cursor_pointer()
                                         .text_color(theme::text_muted())
                                         .hover(|s| s.text_color(theme::accent_red()))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.dispatch(
                                                 Action::RemoveHighlightRule(rule_id_del.clone()),
                                                 cx,
                                             );
                                         }))
-                                        .child("×"),
+                                        .child(icon(Icon::Close, 10.0, theme::text_muted())),
                                 )
                         })),
                 )
@@ -202,10 +210,13 @@ pub fn render_toolbar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                                 .bg(theme::bg_surface())
                                 .text_color(theme::text_primary())
                                 .hover(|s| s.bg(theme::bg_elevated()))
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.jump_search(false, cx);
                                 }))
-                                .child("↑"),
+                                .child(icon(Icon::ChevronUp, 13.0, theme::text_primary())),
                         )
                         .child(
                             div()
@@ -218,10 +229,13 @@ pub fn render_toolbar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                                 .bg(theme::bg_surface())
                                 .text_color(theme::text_primary())
                                 .hover(|s| s.bg(theme::bg_elevated()))
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.jump_search(true, cx);
                                 }))
-                                .child("↓"),
+                                .child(icon(Icon::ChevronDown, 13.0, theme::text_primary())),
                         ),
                 )
                 .child(
@@ -270,9 +284,7 @@ pub fn render_toolbar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                                 .text_xs()
                                 .bg(theme::bg_surface())
                                 .text_color(theme::text_secondary())
-                                .hover(|s| {
-                                    s.bg(theme::bg_elevated()).text_color(theme::text_primary())
-                                })
+                                .hover(|s| s.bg(theme::bg_elevated()).text_color(theme::text_primary()))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.dispatch(Action::ClearBuffer, cx);
                                 }))
@@ -287,23 +299,17 @@ pub fn render_toolbar(view: &LogStreamView, cx: &mut Context<LogStreamView>) -> 
                                     .bg(theme::accent_red())
                                     .text_xs()
                                     .text_color(theme::text_primary())
-                                    .child(format!(
-                                        "丢弃 {} 批",
-                                        metrics.dropped_recording_batches
-                                    )),
+                                    .child(format!("丢弃 {} 批", metrics.dropped_recording_batches)),
                             )
                         })
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(theme::text_secondary())
-                                .child(format!(
-                                    "{}  |  {} / {}",
-                                    format_rate(metrics.lines_per_sec),
-                                    format_count(metrics.buffered_lines),
-                                    format_count(metrics.max_lines),
-                                )),
-                        ),
+                        .child(div().text_xs().text_color(theme::text_secondary()).child(
+                            format!(
+                                "{}  |  {} / {}",
+                                format_rate(metrics.lines_per_sec),
+                                format_count(metrics.buffered_lines),
+                                format_count(metrics.max_lines),
+                            ),
+                        )),
                 ),
         )
 }
